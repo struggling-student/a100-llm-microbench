@@ -81,7 +81,7 @@ async def run_cell(engine, gpu, load: config.Load, shape: str) -> tuple[dict, li
     ids = config.prompt(size.input_tokens)
     cell = load.cell_id(shape)
 
-    began, warmups = time.monotonic(), 0
+    warmup_epoch, began, warmups = time.time(), time.monotonic(), 0
     while (
         warmups < protocol["warmup_min_requests"] or time.monotonic() - began < protocol["warmup_min_seconds"]
     ):
@@ -111,6 +111,7 @@ async def run_cell(engine, gpu, load: config.Load, shape: str) -> tuple[dict, li
     for request in requests:
         check_request(request, size.output_tokens)
     window = {
+        "warmup_epoch": warmup_epoch,
         "start_epoch": start_epoch,
         "end_epoch": end_epoch,
         "seconds": end - start,

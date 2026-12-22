@@ -143,14 +143,14 @@ def markdown(run_dir: Path, rows: list[dict], idle: dict) -> str:
                 line.append(f"{min(values):.0f} to {max(values):.0f}" if values else "-")
         body.append(line)
     out.append(_table(["", "GPU W", "server W"], body))
-    refresh = env.get("bmc_refresh_s")
+    refresh = idle["refresh_s"]
     if all(r["server_avg_power_w"] is None for r in ok):
         out.append(f"No server energy: {env.get('no_server_power', 'no usable power samples')}.\n")
     elif refresh is None:
         out.append("**The server's power reading never changed.** Treat server energy as unknown.\n")
     elif refresh is not None:
         slow = " **This is slow; treat server energy with care.**" if refresh > 2 else ""
-        out.append(f"The server's power reading changed every {refresh:.2f} s on average.{slow}\n")
+        out.append(f"The server's power reading refreshes about every {refresh:.2f} s.{slow}\n")
 
     kernels = dict.fromkeys((r["precision"], r["attention_backend"], bool(r["eager"])) for r in ok)
     if kernels:

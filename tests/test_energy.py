@@ -2,7 +2,7 @@
 
 import pytest
 
-from a100_llm_microbench.energy import integrate, longest_unchanged_s, per_output_token, refresh_interval_s
+from a100_llm_microbench.energy import integrate, is_stale, per_output_token, refresh_interval_s
 
 
 def test_constant_power():
@@ -52,10 +52,17 @@ def test_refresh_interval_leaves_out_a_pause():
     assert refresh_interval_s(times, [1, 2, 3, 4, 9, 8, 7, 6]) == pytest.approx(1.0)
 
 
-def test_longest_unchanged():
-    times, watts = [0, 1, 2, 3, 4, 5], [1, 2, 2, 2, 3, 3]
-    assert longest_unchanged_s(times, watts, 0.5, 5.5) == pytest.approx(3.5)
-    assert longest_unchanged_s([0, 1, 2], [7, 7, 7], 0, 2) == pytest.approx(2)
+def test_refresh_interval_of_a_steady_healthy_reading():
+    # Refreshed every second, but a steady load often gives the same whole number of watts again.
+    watts = [500, 501, 501, 500, 500, 500, 500, 500, 500, 501, 500, 500, 500, 500, 500, 501, 502, 502]
+    assert refresh_interval_s(list(range(18)), watts) <= 2
+
+
+def test_stale_reading():
+    times = list(range(10))
+    assert is_stale(times, [300] * 10, before=2, start=5)
+    assert not is_stale(times, [300] * 4 + [500] * 6, before=2, start=5)
+    assert not is_stale(times, [500] * 10, before=-5, start=5)  # nothing known from before
 
 
 def test_per_output_token():

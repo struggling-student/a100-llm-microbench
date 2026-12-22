@@ -50,8 +50,11 @@ Limits:
   single request would not.
 - A server's power reading can refresh more slowly than it is read. `./bench doctor` and the report say how often it
   really changed. Windows of 30 s are long compared with a refresh of 1 or 2 s, but not with one of 10 s.
-- These cases add a line to `warnings`: a reading that stays the same for over 10 s or refreshes slower than every 5 s,
-  server power below GPU power, an idle period that was not steady, a negative net energy, a clock that went back.
+- These cases add a line to `warnings`: a reading that does not move when a cell begins or refreshes slower than every
+  5 s, server power below GPU power, an idle period that was not steady (after a second try), a negative net energy,
+  a clock that went back.
+- Two cases cannot be seen: a server that reports a moving average, and a constant extra load during the idle period.
+  [first-run.md](first-run.md) says how to check the first.
 
 ## Memory traffic
 
@@ -68,8 +71,8 @@ Limits:
 "KV cache read" uses the average length during decoding, P + N/2. A step is one forward pass: one per 8,192 prompt
 tokens, then one per output token after the first.
 
-Compare the nominal PCIe value with `pcie_bytes_per_output_token_measured`; a difference of more than about 25% adds a
-warning. Do not compare it with the prompt: with the UVA method the GPU reads host RAM directly, and a long prompt may
+Compare the nominal PCIe value with `pcie_bytes_per_output_token_measured`; a ratio below 0.8 or above 1.6 adds a
+warning (the counter may include packet headers, so somewhat above 1 is normal). Do not compare it with the prompt: with the UVA method the GPU reads host RAM directly, and a long prompt may
 read the same weights several times. With the `prefetch` method, weights are first copied to GPU memory, so they count
 as GPU memory reads too.
 

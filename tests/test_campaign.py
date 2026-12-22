@@ -144,6 +144,7 @@ def test_missing_counters_are_reported_not_zero(bench):
     code, text, _, rows = bench.campaign("smoke", faults="no-pcie,no-energy")
     assert code == 1
     assert "FAIL GPU energy counter" in text
+    assert "FAIL PCIe traffic matches" in text  # not measured is not a pass
     for r in rows.values():
         assert r["status"] == "ok"
         assert r["gpu_avg_power_w"] is None and r["gpu_energy_per_request_j"] is None

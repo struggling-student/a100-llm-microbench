@@ -15,7 +15,6 @@ from .config import Plan, write_json
 from .telemetry import THROTTLE_BITS, Series
 
 CV_LIMIT = 0.05
-UNCHANGED_LIMIT_S = 10  # a server power reading that stays the same this long is suspect
 SLOW_REFRESH_S = 5
 IDLE_DRIFT_LIMIT = 0.03
 PCIE_GBPS_PER_LANE = {1: 0.25, 2: 0.5, 3: 0.985, 4: 1.969, 5: 3.938}
@@ -337,7 +336,7 @@ def _pcie_per_token(row: Row, cell: dict, single: Row | None, single_cell: dict 
 
     row[name] = energy.per_output_token(per_request(row, cell), per_request(single, single_cell), n)
     nominal = row["pcie_bytes_per_step_nominal"]
-    if nominal and not 0.8 <= row[name] / nominal <= 1.3:
+    if nominal and not 0.8 <= row[name] / nominal <= 1.6:  # packet headers may be counted too
         row.notes.append(
             f"{TRAFFIC_MISMATCH}: {row[name] / 1e9:.2f} GB per token, {nominal / 1e9:.2f} expected"
         )
@@ -347,9 +346,8 @@ def _server_reading(row: Row, window: dict, node: Series, node_t: list, node_w: 
     """A power reading can arrive on time and still be old."""
     if row["server_avg_power_w"] is None:
         return
-    still = energy.longest_unchanged_s(node_t, node_w, window["start_epoch"], window["end_epoch"])
-    if still > UNCHANGED_LIMIT_S:
-        row.notes.append(f"the server's power reading did not change for {still:.0f} s, it may be stuck")
+    if energy.is_stale(node_t, node_w, window["warmup_epoch"], window["start_epoch"]):
+        row.notes.append("the server's power reading did not move when this cell began, it may be old")
     if slow:
         row.notes.append(f"the server's power reading changes less than every {SLOW_REFRESH_S} s")
     if node.clock_went_back:
@@ -375,7 +373,8 @@ def compute(run_dir: Path) -> tuple[list[dict], dict]:
     environment = json.loads((run_dir / "environment.json").read_text())
     node = Series(run_dir / "node.csv")
     node_t, node_w = node.column("power_w")
-    slow = (energy.refresh_interval_s(node_t, node_w) or 0) > SLOW_REFRESH_S
+    refresh = energy.refresh_interval_s(node_t, node_w)
+    slow = (refresh or 0) > SLOW_REFRESH_S
     others = environment["gpu"].get("gpus_in_server", 1) - 1
     gpu = Series(run_dir / "gpu.csv")
     no_server = environment.get("no_server_power")
@@ -418,7 +417,7 @@ def compute(run_dir: Path) -> tuple[list[dict], dict]:
         done = rows[name].finish()
         result.append(done)
         write_json(run_dir / "cells" / name / "cell.json", {**cells[name], "metrics": done})
-    return result, idle
+    return result, {**idle, "refresh_s": refresh}
 
 
 def write_csv(path: Path, rows: list[dict], fake: bool) -> None:

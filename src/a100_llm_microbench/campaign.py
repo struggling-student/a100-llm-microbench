@@ -227,11 +227,17 @@ class Campaign:
         protocol = self.plan.loads[0].protocol
         settle, seconds = protocol["settle_seconds"], protocol["idle_seconds"]
         print(f"Measuring idle power for {seconds:g} s, after {settle:g} s of rest", flush=True)
-        time.sleep(settle)
-        idle = {"start_epoch": time.time(), "gpu_energy_mj": [self.gpu.energy_mj(), None]}
-        time.sleep(seconds)
-        idle["gpu_energy_mj"][1] = self.gpu.energy_mj()
-        idle["end_epoch"] = time.time()
+        for last in (False, True):
+            time.sleep(settle)
+            idle = {"start_epoch": time.time(), "gpu_energy_mj": [self.gpu.energy_mj(), None]}
+            time.sleep(seconds)
+            idle["gpu_energy_mj"][1] = self.gpu.energy_mj()
+            idle["end_epoch"] = time.time()
+            time.sleep(1.5)  # a reading after the end is needed to judge it
+            node = telemetry.Series(self.run_dir / "node.csv").column("power_w")
+            if last or not metrics.idle_power(idle, *node, None)["warning"]:
+                break
+            print("It was not steady; measuring it once more", flush=True)
         self.env["idle"]["empty"] = idle
         self.save_environment()
 
@@ -539,9 +545,8 @@ def start(names: list[str], *, fake: bool, server_power: bool, resume: str | Non
             if old != new:
                 env["events"].append(f"resumed with a different {key}: {new}")
                 print(f"Warning: {key} changed since this run was started")
-        env["events"].append(
-            f"resumed at {now['created_utc']}; the idle power is still that of the first start"
-        )
+        old_idle = "; the idle power is still that of the first start" if "empty" in env["idle"] else ""
+        env["events"].append(f"resumed at {now['created_utc']}{old_idle}")
 
     campaign = Campaign(run_dir, plan, gpu, fake, env)
     pending = sum(len(campaign.pending(load)) for load in plan.loads)
@@ -587,6 +592,8 @@ def smoke_verdict(run_dir: Path) -> int:
         numa_good = bool(shares) and all(s is not None and s >= 0.9 for s in shares)
         numa_text = f"memory on node {env['numa']['node']}"
     no_power = "no_server_power" in env
+    per_token = [r for r in offloaded if r["pcie_bytes_per_output_token_measured"] is not None]
+    matches = bool(per_token) and not any(metrics.TRAFFIC_MISMATCH in r["warnings"] for r in per_token)
     traffic = "PCIe traffic matches the weights in host RAM"
     checks = [
         (len(ok) == len(rows), f"{len(ok)} of {len(rows)} cells finished"),
@@ -594,7 +601,7 @@ def smoke_verdict(run_dir: Path) -> int:
         (every("gpu_avg_power_w"), "GPU energy counter"),
         (every("server_avg_power_w") or no_power, "server power"),
         (every("pcie_gbps_measured"), "PCIe traffic counters"),
-        (bool(offloaded) and not any(metrics.TRAFFIC_MISMATCH in r["warnings"] for r in offloaded), traffic),
+        (matches, traffic),
         (numa_good, numa_text),
     ]
     print("\nSmoke test")

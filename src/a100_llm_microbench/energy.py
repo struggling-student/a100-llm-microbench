@@ -37,7 +37,11 @@ def integrate(
 
 
 def refresh_interval_s(times: list[float], watts: list[float]) -> float | None:
-    """Mean time between changes of the reading, pauses in sampling left out; None if it hardly changed."""
+    """How often the reading can change; None if it hardly did.
+
+    The lower quartile of the times between changes: on a steady load a healthy reading often repeats its
+    value, which makes the mean too long. Pauses in sampling are left out.
+    """
     intervals: list[float] = []
     changed_at = None
     for (t0, w0), (t1, w1) in itertools.pairwise(zip(times, watts, strict=True)):
@@ -47,17 +51,13 @@ def refresh_interval_s(times: list[float], watts: list[float]) -> float | None:
             if changed_at is not None:
                 intervals.append(t1 - changed_at)
             changed_at = t1
-    return sum(intervals) / len(intervals) if intervals else None
+    return sorted(intervals)[len(intervals) // 4] if intervals else None
 
 
-def longest_unchanged_s(times: list[float], watts: list[float], start: float, end: float) -> float:
-    """The longest time inside the window for which the reading stayed the same."""
-    longest, since, last = 0.0, start, None
-    for i in range(bisect_left(times, start), bisect_right(times, end)):
-        if last is not None and watts[i] != last:
-            longest, since = max(longest, times[i] - since), times[i]
-        last = watts[i]
-    return max(longest, end - since)
+def is_stale(times: list[float], watts: list[float], before: float, start: float) -> bool:
+    """True if the reading did not move between `before`, when the load changed, and `start`."""
+    first, last = bisect_right(times, before) - 1, bisect_right(times, start) - 1
+    return first >= 0 and last - first >= 2 and len(set(watts[first : last + 1])) == 1
 
 
 def per_output_token(long_j: float, single_j: float, output_tokens: int) -> float:

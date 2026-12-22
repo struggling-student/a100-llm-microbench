@@ -36,7 +36,8 @@ def write_cell(run, load, shape, start, requests, *, instance="a", gpu_watts=200
         "cell": name, "status": "ok", "fake": True, "suite": load.suite, "model": load.model,
         "precision": load.precision, "input_tokens": size.input_tokens, "output_tokens": size.output_tokens,
         "offload_gib": load.offload_gib, "load": load.id, "load_instance": instance,
-        "window": {"start_epoch": start, "end_epoch": start + seconds, "seconds": seconds,
+        "window": {"warmup_epoch": start - 4,
+                   "start_epoch": start, "end_epoch": start + seconds, "seconds": seconds,
                    "requests": len(requests), "gpu_energy_mj": [0, gpu_watts * seconds * 1000],
                    "pcie_tx_bytes": [0, 0], "pcie_rx_bytes": [0, 100e9]},
         "outputs": {"distinct_outputs": 1, "distinct_tokens": 20, "first_tokens": [1, 2, 3]},
@@ -206,9 +207,21 @@ def test_a_stuck_server_reading_is_flagged(run):
     rows, _ = rows_of(run)
     assert rows["128x32"]["host_power_w"] == pytest.approx(-50)
     assert "below the GPU's" in rows["128x32"]["warnings"]
-    edit(run / "cells" / f"{LOAD}__128x32" / "cell.json", lambda c: c["window"].update(end_epoch=1112))
-    assert "did not change for 12 s" in rows_of(run)[0]["128x32"]["warnings"]
-    assert "did not change" not in rows["128x1"]["warnings"]
+    assert "did not move when this cell began" in rows["128x32"]["warnings"]
+    assert "did not move" not in rows["128x1"]["warnings"]
+
+
+def test_a_steady_reading_inside_the_window_is_normal(run):
+    rewrite_power(run, lambda t: 400 if t < 1098 else 500)
+    r = rows_of(run)[0]["128x32"]
+    assert "did not move" not in r["warnings"] and "changes less than" not in r["warnings"]
+
+
+def test_the_report_judges_the_reading_from_the_samples(run):
+    rewrite_power(run, lambda t: 500 + int(2 * t) % 3)  # environment.json has no refresh time in this run
+    report.rebuild(run)
+    text = (run / "report.md").read_text()
+    assert "never changed" not in text and "refreshes about every 0.50 s" in text
 
 
 def test_an_idle_baseline_that_drifts_is_flagged(run):
@@ -225,7 +238,7 @@ def offload(cell, backend, received):
     cell["window"]["pcie_rx_bytes"] = [0, received]
 
 
-@pytest.mark.parametrize(("per_token", "good"), [(1.0e9, True), (0.0, False), (5e9, False)])
+@pytest.mark.parametrize(("per_token", "good"), [(1.0e9, True), (1.31e9, True), (0.0, False), (5e9, False)])
 def test_offloaded_weights_must_show_up_as_pcie_traffic(run, per_token, good):
     # A long prompt may read the same weights many times: that is in both cells and cancels out.
     prefill = 16e9

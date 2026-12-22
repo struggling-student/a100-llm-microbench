@@ -19,8 +19,10 @@ Points 1 to 6 are answered by `./setup.sh` and `./bench smoke`, before the long 
 
 Also unverified: every time in the README and in `./bench plan`. They are arithmetic, not measurements.
 
-Two quick checks of plausibility on the finished report:
+Three quick checks of plausibility on the finished run:
 
+- When a model starts working, `power_w` in `node.csv` should rise within 1 or 2 s of `power_w` in `gpu.csv`. If it
+  climbs slowly for 10 s or more, the server reports an average: energy of short cells is then smoothed.
 - `gpu_avg_power_w` stays below the card's limit (250 W on the PCIe card), and server power is higher than GPU power.
 - In `control`, `pcie_bytes_per_output_token_measured` is close to `pcie_bytes_per_step_nominal` with offload, and near
   zero without. `pcie_bytes_per_step_measured` may be much higher for long prompts; that is not a fault.
