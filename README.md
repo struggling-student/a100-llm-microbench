@@ -25,7 +25,7 @@ The prompts are the same token IDs as in the companion
 
 - NVIDIA A100 40 GB with nothing else running on it, and **driver 580 or newer** (check with `nvidia-smi`)
 - Ubuntu 22.04 on x86_64, with `sudo` (to install packages and to read the server's power)
-- 130 GB of free disk where you clone this, and HOME_GB GB in your home directory
+- 130 GB of free disk where you clone this, and 9 GB in your home directory
 - about 66 GB of free RAM on the CPU socket next to the GPU (`./bench doctor` checks this)
 
 No Hugging Face account is needed. The driver, clocks and power limits are never changed.
