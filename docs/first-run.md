@@ -6,7 +6,7 @@ Points 1 to 6 are answered by `./setup.sh` and `./bench smoke`, before the long 
 
 | # | Not yet verified | Command | Good result | If not |
 | --- | --- | --- | --- | --- |
-| 1 | INT8 with weights in host RAM works on a GPU | `./bench smoke` | `ok INT8 with weights in host RAM, same output` | Send `./bench pack`. The 70B has a second method; the 8B control does not. |
+| 1 | INT8 with weights in host RAM works on a GPU | `./bench smoke` | `ok INT8 with weights in host RAM, same output` and `ok PCIe traffic matches ...` | Send `./bench pack`. The 70B has a second method; the 8B control does not. |
 | 2 | Driver and CUDA 13 | `./bench doctor` | `ok driver`, 580 or newer | Install the driver it names. |
 | 3 | PCIe traffic counters | `./bench smoke`, then column `pcie_source` | `byte counter` | `sampled throughput` is usable but less exact. |
 | 4 | How often the server's power reading changes | `./bench doctor` | `power refresh`: 2 s or less | Slower than 5 s: treat server energy per cell with care. |
