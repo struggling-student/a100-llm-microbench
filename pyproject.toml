@@ -1,0 +1,41 @@
+[project]
+name = "a100-llm-microbench"
+version = "1.0.0"
+description = "A vLLM micro-benchmark for one NVIDIA A100 40 GB: latency, memory, PCIe and whole-server energy."
+readme = "README.md"
+license = "MIT"
+authors = [{ name = "Lucian Crainic" }]
+requires-python = "==3.12.*"
+dependencies = [
+    "huggingface-hub",
+    "nvidia-ml-py==13.620.70",
+    "pyyaml",
+]
+
+[dependency-groups]
+# vLLM only exists for the server. On any other machine this group is empty.
+engine = ["vllm==0.34.0 ; sys_platform == 'linux' and platform_machine == 'x86_64'"]
+dev = ["pytest", "pytest-xdist", "ruff"]
+
+[tool.uv]
+default-groups = ["engine"]
+required-environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/a100_llm_microbench"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q -n 8"
