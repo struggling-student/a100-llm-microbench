@@ -1,0 +1,47 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch: # also runs the two slow jobs that use the real vLLM
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with: { version: 0.10.0 }
+      - run: uv sync --frozen --no-group engine --group dev
+      - run: uv run --no-sync ruff check src tests
+      - run: uv run --no-sync ruff format --check src tests
+      - run: docker run --rm -v "$PWD:/mnt:ro" koalaman/shellcheck:stable /mnt/setup.sh /mnt/bench /mnt/scripts/node_power.sh /mnt/tests/ubuntu/test.sh
+      - run: uv run --no-sync pytest
+
+  # The README on a clean Ubuntu 22.04 x86_64, with the real CUDA wheels but no GPU.
+  install:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: df -h /
+      - run: docker run --rm -v "$PWD:/repo:ro" ubuntu:22.04 /repo/tests/ubuntu/test.sh
+
+  # The real engine on a CPU: a tiny model, then Llama 3.2 1B in FP32.
+  real-vllm:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with: { version: 0.10.0 }
+      - run: uv sync --frozen --no-group engine
+      - run: ./bench download --suite smoke
+      - run: >-
+          for model in tiny 1b; do
+          docker run --rm --shm-size 2g -v "$PWD:/repo:ro" --entrypoint python3
+          vllm/vllm-openai-cpu:v0.34.0-x86_64 /repo/tests/real_vllm/check.py $model || exit 1;
+          done
