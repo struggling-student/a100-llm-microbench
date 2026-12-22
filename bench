@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Entry point. Run ./bench --help for the list of commands.
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+if [[ ! -x $here/.venv/bin/python ]]; then
+    echo "Not installed yet. Run: ./setup.sh" >&2
+    exit 1
+fi
+cd "$here" && exec "$here/.venv/bin/python" -m a100_llm_microbench.cli "$@"
