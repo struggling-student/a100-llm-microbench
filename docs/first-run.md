@@ -1,0 +1,26 @@
+# First run: what to check
+
+Built without a GPU. The installation, the commands, the failures and `--resume` were tested on Ubuntu 22.04 with a
+fake engine, and the real vLLM 0.34.0 was run on a CPU. The points below could only be tested on the real server.
+The first four are answered by `./setup.sh` and `./bench smoke`, before the long run.
+
+| # | Not yet verified | Command | Good result | If not |
+| --- | --- | --- | --- | --- |
+| 1 | INT8 with weights in host RAM works on a GPU | `./bench smoke` | `ok INT8 with weights in host RAM, same output` | Send `./bench pack`. The 70B has a second method; the 8B control does not. |
+| 2 | Driver and CUDA 13 | `./bench doctor` | `ok driver`, 580 or newer | Install the driver it names. |
+| 3 | PCIe traffic counters | `./bench smoke`, then column `pcie_source` | `byte counter` | `sampled throughput` is usable but less exact. |
+| 4 | How often the server's power reading changes | `./bench doctor` | `power refresh`: 2 s or less | Slower than 5 s: treat server energy per cell with care. |
+| 5 | Memory stays on the GPU's own CPU socket | `./bench smoke` | `ok memory on node ...` | `no binding` is normal on a server with one node. |
+| 6 | FP32 finds a working attention kernel | `./bench smoke` | FP32 cells finished; `attention_backend` is not empty | Only FP32 is lost; the rest is valid. |
+| 7 | 70B: 40 GiB of pinned RAM on one node | `./bench run --suite overflow` | 4 cells, `offload_backend` is `uva` | `prefetch` is valid too; the label says so. |
+| 8 | 8B FP32 fits with 8,192-token prompts | `./bench run --suite memory` | no `out of memory` in the report | Those cells are listed as not measured. |
+| 9 | Real PCIe speed under load | column `pcie_gen`, `pcie_width` of `control` | 4 and 16 | Lower values are real; they explain a slow 70B. |
+| 10 | The GPU is not slowed by heat or power | column `throttle` | empty, or `power cap` | `thermal`: check the cooling and repeat. |
+
+Also unverified: every time in the README and in `./bench plan`. They are arithmetic, not measurements.
+
+Two quick checks of plausibility on the finished report:
+
+- `gpu_avg_power_w` stays below the card's limit (250 W on the PCIe card), and server power is higher than GPU power.
+- In `control`, `pcie_bytes_per_step_measured` is close to `pcie_bytes_per_step_nominal` with offload, and near zero
+  without.
