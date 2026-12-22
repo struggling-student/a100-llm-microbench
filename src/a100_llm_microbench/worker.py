@@ -158,7 +158,7 @@ def numa_report(
     if offloaded and growth is not None and growth < 0.8 * offloaded:
         warnings.append(
             f"NUMA node {node} grew by {growth / 1e9:.1f} GB for {offloaded / 1e9:.1f} GB of offloaded "
-            "weights; part of them may be on the other node"
+            "weights, so part of them may be on the other node"
         )
     return {
         "node": node,
@@ -187,7 +187,7 @@ async def run(job: dict, emit) -> None:
         numa, warnings = numa_report(node, info["pid"], before, info["offloaded_bytes"])
         info["numa"] = numa
         if info["executor"] != "uni":
-            warnings.append(f"vLLM used the {info['executor']} executor; its queue can delay tokens")
+            warnings.append(f"vLLM used the {info['executor']} executor, whose queue can delay tokens")
         requested = info["uva_bytes_requested"]
         if requested and abs(info["offloaded_bytes"] - requested) > 0.02 * requested:
             warnings.append(

@@ -26,6 +26,13 @@ def test_numa_node(tmp_path):
     assert telemetry.gpu_numa_node("0000:01:00.0", tmp_path / "a")[0] is None
 
 
+def test_the_40_gb_card_is_chosen():
+    gib = 2**30
+    names = ["Quadro", "NVIDIA A100 80GB PCIe", "NVIDIA A100-PCIE-40GB"]
+    assert telemetry.choose_gpu(names, [8 * gib, 80 * gib, 40 * gib]) == 2
+    assert telemetry.choose_gpu(["Quadro"], [8 * gib]) == 0
+
+
 def test_node_memory(tmp_path):
     folder = tmp_path / "devices/system/node/node1"
     folder.mkdir(parents=True)

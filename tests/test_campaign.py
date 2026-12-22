@@ -146,6 +146,13 @@ def test_missing_counters_are_reported_not_zero(bench):
         assert r["warnings"].count("PCIe byte counters not supported") == 1
 
 
+def test_offload_without_traffic_fails_the_smoke_test(bench):
+    code, text, _, rows = bench.campaign("smoke", faults="no-offload")
+    assert code == 1
+    assert "FAIL PCIe traffic matches the weights in host RAM" in text
+    assert metrics.TRAFFIC_MISMATCH in rows["smoke__llama-3.2-1b__int8__offload0.5__128x32"]["warnings"]
+
+
 def test_merged_items(bench):
     _, _, _, rows = bench.campaign("smoke", faults="merge=int8__128x32")
     r = rows["smoke__llama-3.2-1b__int8__128x32"]

@@ -27,9 +27,13 @@
 - **Offload must not change results.** Cells with and without offload must start with the same 8 tokens, or the
   report warns.
 - **PCIe byte counter.** We could not confirm that the A100 supports it. It is used only if it is a 64-bit value
-  and agrees with the sampled throughput; otherwise the samples are used.
+  and is not well below the sampled throughput; otherwise the samples are used.
 - **NUMA.** The engine starts under `numactl` and vLLM binds itself too. Memory pinned by the driver is not listed per
   process, so the growth of the node's used memory is checked as well.
+- **Traffic proves the offload.** vLLM marks a weight as offloaded; that alone does not prove where it is. The smoke
+  test fails if the PCIe bytes per output token do not match the size of the offloaded weights.
+- **In-process executor.** With one GPU vLLM runs the model inside its engine process. This is now asked for by name:
+  the CPU build uses a separate process, and its queue once held a token back for 60 s in our tests.
 - **Resumed runs.** If `Px1` and `PxN` come from different engine processes, the energy per output token is still
   computed, with a warning.
 - **Net energy** subtracts the idle power measured without an engine: it is what the server costs when it waits.

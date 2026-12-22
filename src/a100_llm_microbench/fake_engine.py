@@ -2,7 +2,7 @@
 
 Constant power (GPU 200 W, server 500 W) makes the energy results easy to check by hand.
 A100_BENCH_FAKE_FAULTS asks for faults, separated by commas: load-fail=ID, crash=ID, merge=ID, uva-fail=ID,
-no-pcie, no-energy. ID is any part of a load or cell ID.
+no-pcie, no-energy, no-offload (reported, but no PCIe traffic). ID is any part of a load or cell ID.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ PROTOCOL = {
     "window_min_requests": 3,
     "window_min_seconds": 0.3,
     "idle_seconds": 1.5,
+    "settle_seconds": 0,
 }
 
 
@@ -58,10 +59,14 @@ class FakeEngine:
         if fault("crash", request_id):
             os._exit(42)
         await asyncio.sleep(0.002 + len(ids) * 1e-7)
+        offloaded = int(min(self.load["offload_gib"] * 2**30, self.load["weight_bytes"]))
+        offloaded = 0 if fault("no-offload") else offloaded
+        FakeGpu.received_bytes += offloaded * (-(-len(ids) // self.args["max_num_batched_tokens"]) - 1)
         left, first = max_tokens, True
         while left:
             size = 2 if fault("merge", request_id) and not first and left >= 2 else 1
             now = time.monotonic_ns()
+            FakeGpu.received_bytes += offloaded * size
             yield Item(now, [(max_tokens - left + k) % 1000 for k in range(size)], 0, now / 1e9, now / 1e9)
             left, first = left - size, False
             await asyncio.sleep(0)
@@ -73,7 +78,8 @@ class FakeEngine:
 class FakeGpu:
     """Constant power, so energy is power times the clock."""
 
-    name, index = "FAKE A100-PCIE-40GB", 0
+    name, index, count = "FAKE A100-PCIE-40GB", 0, 1
+    received_bytes = 0  # one full pass over the offloaded weights per step, added by FakeEngine
 
     def __init__(self) -> None:
         self.unsupported: dict[str, str] = {}
@@ -94,18 +100,18 @@ class FakeGpu:
         if fault("no-pcie"):
             self.unsupported["PCIe byte counters"] = "Not Supported"
             return None, None
-        return int(time.time() * 1e9), int(time.time() * 20e9)
+        return 0, FakeGpu.received_bytes
 
     def sample(self) -> dict:
         tx, rx = self.pcie_bytes()
         return {
             "power_w": GPU_WATTS, "memory_used_mib": 30000, "gpu_util_pct": 90, "mem_util_pct": 50,
             "sm_mhz": 1410, "mem_mhz": 1215, "temp_c": 50, "throttle_reasons": 0, "pcie_gen": 4,
-            "pcie_width": 16, "pcie_tx_kbps": 1_000_000, "pcie_rx_kbps": 20_000_000,
+            "pcie_width": 16, "pcie_tx_kbps": None, "pcie_rx_kbps": None,
             "energy_mj": self.energy_mj(), "pcie_tx_bytes": tx, "pcie_rx_bytes": rx,
         }  # fmt: skip
 
-    def processes(self) -> list[int]:
+    def processes(self, index: int | None = None) -> list[int]:
         return []
 
     def mig_enabled(self) -> bool:
@@ -119,7 +125,7 @@ class FakeGpu:
 
     def info(self) -> dict:
         return {
-            "name": self.name, "index": 0, "bus_id": self.bus_id(), "driver": "fake",
+            "name": self.name, "index": 0, "gpus_in_server": 1, "bus_id": self.bus_id(), "driver": "fake",
             "memory_total_bytes": self.memory_total_bytes(), "power_limit_w": 250.0, "persistence_mode": True,
             "ecc_enabled": True, "max_sm_mhz": 1410, "pcie_gen_max_gpu": 4, "pcie_gen_max_system": 4,
             "pcie_width_max": 16, "pcie_width_now": 16,

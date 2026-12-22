@@ -2,7 +2,7 @@
 
 import pytest
 
-from a100_llm_microbench.energy import integrate, per_output_token, refresh_interval_s
+from a100_llm_microbench.energy import integrate, longest_unchanged_s, per_output_token, refresh_interval_s
 
 
 def test_constant_power():
@@ -44,6 +44,18 @@ def test_refresh_interval():
     times = [0, 0.5, 1, 1.5, 2, 2.5, 3]
     assert refresh_interval_s(times, [1, 1, 2, 2, 3, 3, 4]) == pytest.approx(1.0)
     assert refresh_interval_s(times, [1] * 7) is None
+
+
+def test_refresh_interval_leaves_out_a_pause():
+    # Changes every second, then 14 hours without samples, then changes every second again.
+    times = [0, 1, 2, 3, 50000, 50001, 50002, 50003]
+    assert refresh_interval_s(times, [1, 2, 3, 4, 9, 8, 7, 6]) == pytest.approx(1.0)
+
+
+def test_longest_unchanged():
+    times, watts = [0, 1, 2, 3, 4, 5], [1, 2, 2, 2, 3, 3]
+    assert longest_unchanged_s(times, watts, 0.5, 5.5) == pytest.approx(3.5)
+    assert longest_unchanged_s([0, 1, 2], [7, 7, 7], 0, 2) == pytest.approx(2)
 
 
 def test_per_output_token():

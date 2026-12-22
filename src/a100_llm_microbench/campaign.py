@@ -184,6 +184,7 @@ class Campaign:
             self.env["no_server_power"] = "server power was switched off with --no-server-power"
             self.save_environment()
             return
+        self.env.pop("no_server_power", None)
         path = self.run_dir / "node.csv"
         if self.fake:
             from .fake_engine import node_power_command
@@ -219,8 +220,10 @@ class Campaign:
             self.note(f"some GPU samples were lost: {self.sampler.error}")
 
     def idle_baseline(self) -> None:
-        seconds = self.plan.loads[0].protocol["idle_seconds"]
-        print(f"Measuring idle power for {seconds:g} s", flush=True)
+        protocol = self.plan.loads[0].protocol
+        settle, seconds = protocol["settle_seconds"], protocol["idle_seconds"]
+        print(f"Measuring idle power for {seconds:g} s, after {settle:g} s of rest", flush=True)
+        time.sleep(settle)
         idle = {"start_epoch": time.time(), "gpu_energy_mj": [self.gpu.energy_mj(), None]}
         time.sleep(seconds)
         idle["gpu_energy_mj"][1] = self.gpu.energy_mj()
@@ -517,7 +520,9 @@ def start(names: list[str], *, fake: bool, server_power: bool, resume: str | Non
             if old != new:
                 env["events"].append(f"resumed with a different {key}: {new}")
                 print(f"Warning: {key} changed since this run was started")
-        env["events"].append(f"resumed at {now['created_utc']}")
+        env["events"].append(
+            f"resumed at {now['created_utc']}; the idle power is still that of the first start"
+        )
 
     campaign = Campaign(run_dir, plan, gpu, fake, env)
     pending = sum(len(campaign.pending(load)) for load in plan.loads)
@@ -562,12 +567,14 @@ def smoke_verdict(run_dir: Path) -> int:
             shares.append((cell["engine"]["numa"] or {}).get("local_share"))
         numa_good = bool(shares) and all(s is not None and s >= 0.9 for s in shares)
         numa_text = f"memory on node {env['numa']['node']}"
+    traffic = "PCIe traffic matches the weights in host RAM"
     checks = [
         (len(ok) == len(rows), f"{len(ok)} of {len(rows)} cells finished"),
         (bool(offloaded) and not any(map(damaged, offloaded)), "INT8 with weights in host RAM, same output"),
         (every("gpu_avg_power_w"), "GPU energy counter"),
         (every("server_avg_power_w"), "server power"),
         (every("pcie_gbps_measured"), "PCIe traffic counters"),
+        (bool(offloaded) and not any(metrics.TRAFFIC_MISMATCH in r["warnings"] for r in offloaded), traffic),
         (numa_good, numa_text),
     ]
     print("\nSmoke test")

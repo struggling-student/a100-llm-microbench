@@ -70,11 +70,12 @@ def _offload_section(rows: list[dict]) -> str:
             r["cell"].replace("llama-3.1-", "").replace("llama-3.2-", "").replace("__", " "),
             r["offload_backend"] or "-", _n(r["weights_in_host_bytes"], 1, 1e-9), _n(r["ttft_s"], 1, 1e3),
             _n(r["decode_tps"], 2), _n(r["pcie_gbps_measured"], 1),
-            _n(r["pcie_bytes_per_step_nominal"], 2, 1e-9), _n(r["pcie_bytes_per_step_measured"], 2, 1e-9),
+            _n(r["pcie_bytes_per_step_nominal"], 2, 1e-9),
+            _n(r["pcie_bytes_per_output_token_measured"], 2, 1e-9),
             _n(r["gpu_j_per_output_token"], 2), _n(r["server_j_per_output_token"], 2),
         ])  # fmt: skip
     header = ["cell", "backend", "GB in host RAM", "TTFT ms", "decode tok/s", "PCIe GB/s measured",
-              "GB/step nominal", "GB/step measured", "GPU J/token", "server J/token"]  # fmt: skip
+              "GB/token nominal", "GB/token measured", "GPU J/token", "server J/token"]  # fmt: skip
     return _table(header, body)
 
 
@@ -87,7 +88,7 @@ def markdown(run_dir: Path, rows: list[dict], idle: dict) -> str:
     out.append(f"{len(ok)} of {len(rows)} cells measured.\n")
     out += ["## Machine\n", *_machine(env), ""]
 
-    main = [r for r in ok if not r["cell"].startswith(("control", "overflow"))]
+    main = [r for r in ok if r["suite"] == "memory"] or [r for r in ok if r["suite"] == "smoke"]
     pivoted = [r for r in main if not r["offload_gib"]]
     if pivoted:
 
@@ -114,7 +115,10 @@ def markdown(run_dir: Path, rows: list[dict], idle: dict) -> str:
     offload = [r for r in ok if r["suite"] in ("control", "overflow") or r["offload_gib"]]
     if offload:
         out += ["## PCIe: weights in host RAM\n", _offload_section(offload)]
-        out.append("*Nominal* assumes each offloaded weight crosses PCIe once per forward pass.\n")
+        out.append(
+            "*Nominal* assumes each offloaded weight crosses PCIe once per output token. Reading a "
+            "long prompt can move the same weights several times.\n"
+        )
 
     out.append("## Power\n")
     body = [
@@ -135,8 +139,10 @@ def markdown(run_dir: Path, rows: list[dict], idle: dict) -> str:
         body.append(line)
     out.append(_table(["", "GPU W", "server W"], body))
     refresh = env.get("bmc_refresh_s")
-    if env.get("no_server_power"):
-        out.append(f"No server energy: {env['no_server_power']}.\n")
+    if all(r["server_avg_power_w"] is None for r in ok):
+        out.append(f"No server energy: {env.get('no_server_power', 'no usable power samples')}.\n")
+    elif refresh is None:
+        out.append("**The server's power reading never changed.** Treat server energy as unknown.\n")
     elif refresh is not None:
         slow = " **This is slow; treat server energy with care.**" if refresh > 2 else ""
         out.append(f"The server's power reading changed every {refresh:.2f} s on average.{slow}\n")
@@ -148,8 +154,13 @@ def markdown(run_dir: Path, rows: list[dict], idle: dict) -> str:
 
     out.append("## Warnings\n")
     skipped = json.loads((run_dir / "plan.json").read_text())["skipped"]
-    notes = [f"- `{r['cell']}` {'**not measured**: ' if r['status'] != 'ok' else ''}{r['warnings']}"
-             for r in rows if r["warnings"]]  # fmt: skip
+    every = [n for n in ok[0]["warnings"].split("; ") if n] if len(ok) > 1 else []
+    every = [n for n in every if all(n in r["warnings"].split("; ") for r in ok)]
+    notes = [f"- **all cells**: {n}" for n in every]
+    for r in rows:
+        own = "; ".join(n for n in r["warnings"].split("; ") if n not in every)
+        if own:
+            notes.append(f"- `{r['cell']}` {'**not measured**: ' if r['status'] != 'ok' else ''}{own}")
     notes += [f"- `{s['cell']}` skipped: {s['reason']}" for s in skipped]
     notes += [f"- {event}" for event in env["events"]]
     out += [*(notes or ["None."]), "", "## How to read this\n", HOW_TO_READ, ""]

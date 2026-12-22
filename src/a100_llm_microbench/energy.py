@@ -37,11 +37,27 @@ def integrate(
 
 
 def refresh_interval_s(times: list[float], watts: list[float]) -> float | None:
-    """Mean time between changes of the reading; None if it changed fewer than twice."""
-    changes = [t for t, a, b in zip(times[1:], watts, watts[1:], strict=False) if a != b]
-    if len(changes) < 2:
-        return None
-    return (changes[-1] - changes[0]) / (len(changes) - 1)
+    """Mean time between changes of the reading, pauses in sampling left out; None if it hardly changed."""
+    intervals: list[float] = []
+    changed_at = None
+    for (t0, w0), (t1, w1) in itertools.pairwise(zip(times, watts, strict=True)):
+        if t1 - t0 > MAX_GAP_S:
+            changed_at = None
+        elif w1 != w0:
+            if changed_at is not None:
+                intervals.append(t1 - changed_at)
+            changed_at = t1
+    return sum(intervals) / len(intervals) if intervals else None
+
+
+def longest_unchanged_s(times: list[float], watts: list[float], start: float, end: float) -> float:
+    """The longest time inside the window for which the reading stayed the same."""
+    longest, since, last = 0.0, start, None
+    for i in range(bisect_left(times, start), bisect_right(times, end)):
+        if last is not None and watts[i] != last:
+            longest, since = max(longest, times[i] - since), times[i]
+        last = watts[i]
+    return max(longest, end - since)
 
 
 def per_output_token(long_j: float, single_j: float, output_tokens: int) -> float:

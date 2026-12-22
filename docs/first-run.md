@@ -1,8 +1,8 @@
 # First run: what to check
 
 Built without a GPU. The installation, the commands, the failures and `--resume` were tested on Ubuntu 22.04 with a
-fake engine, and the real vLLM 0.34.0 was run on a CPU. The points below could only be tested on the real server.
-The first four are answered by `./setup.sh` and `./bench smoke`, before the long run.
+fake engine. The real vLLM 0.34.0 accepted every setting, and measured the real 1B in FP32 on a CPU. The points below could only be tested on the real server.
+Points 1 to 6 are answered by `./setup.sh` and `./bench smoke`, before the long run.
 
 | # | Not yet verified | Command | Good result | If not |
 | --- | --- | --- | --- | --- |
@@ -22,5 +22,5 @@ Also unverified: every time in the README and in `./bench plan`. They are arithm
 Two quick checks of plausibility on the finished report:
 
 - `gpu_avg_power_w` stays below the card's limit (250 W on the PCIe card), and server power is higher than GPU power.
-- In `control`, `pcie_bytes_per_step_measured` is close to `pcie_bytes_per_step_nominal` with offload, and near zero
-  without.
+- In `control`, `pcie_bytes_per_output_token_measured` is close to `pcie_bytes_per_step_nominal` with offload, and near
+  zero without. `pcie_bytes_per_step_measured` may be much higher for long prompts; that is not a fault.

@@ -1,6 +1,6 @@
 # Checkpoints and memory facts. Every checkpoint is pinned to a full commit; every weight file to its SHA-256.
 # Byte counts come from the safetensors headers of the pinned files.
-#   weight_bytes  all weights as loaded (the 1B shares one tensor between the embedding and the LM head)
+#   weight_bytes  all weights as stored; vLLM widens the INT8 scales, which adds less than 0.1% (the 1B shares one tensor between the embedding and the LM head)
 #   read_bytes    weights read once per decode step: layers, final norm and LM head, not the embedding table
 checkpoints:
   llama-3.2-1b-base:

@@ -4,6 +4,7 @@ protocol:
   warmup_min_seconds: 3
   window_min_requests: 6
   window_min_seconds: 30
+  settle_seconds: 30 # before the idle measurement, for a server that was just busy
   idle_seconds: 60
 
 suites:
@@ -39,7 +40,7 @@ suites:
   smoke:
     about: A short run on the 1B that uses every risky path.
     enforce_eager: false
-    protocol: {window_min_seconds: 10, idle_seconds: 20}
+    protocol: {window_min_seconds: 10, settle_seconds: 10, idle_seconds: 20}
     loads:
       - {model: llama-3.2-1b, precisions: [bf16, fp32, int8]}
       - {model: llama-3.2-1b, precisions: [int8], offload_gib: [0.5], enforce_eager: true}

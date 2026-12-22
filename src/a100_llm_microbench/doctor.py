@@ -80,6 +80,14 @@ def check_gpu(gpu) -> list[Check]:
         checks.append(Check("FAIL", "GPU free", detail, "nvidia-smi   (find what uses it and stop it)"))
     else:
         checks.append(Check("ok", "GPU free", "no other process"))
+    others = {i: gpu.processes(i) for i in range(gpu.count) if i != gpu.index}
+    busy = " ".join(str(pid) for pids in others.values() for pid in pids)
+    if busy:
+        detail = "another GPU is working, and its power would be counted as the server's"
+        checks.append(Check("FAIL", "other GPUs", detail, f"ps -fp {busy}   (then stop it)"))
+    elif others:
+        detail = f"{len(others)} more in this server: their idle power is part of the server's"
+        checks.append(Check("warn", "other GPUs", detail))
     info = gpu.info()
     link = f"up to gen {info['pcie_gen_max_system']} x{info['pcie_width_max']}, now x{info['pcie_width_now']}"
     slow = (info["pcie_gen_max_system"] or 0) < 4 or (info["pcie_width_now"] or 0) < 16

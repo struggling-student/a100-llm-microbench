@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import csv
+import itertools
 import os
 import subprocess
 import threading
@@ -26,6 +27,12 @@ THROTTLE_BITS = {
 }  # fmt: skip
 
 
+def choose_gpu(names: list[str], total_bytes: list[int]) -> int:
+    """The A100 closest to 40 GiB, or GPU 0 if there is no A100."""
+    found = [i for i, name in enumerate(names) if "A100" in name]
+    return min(found, key=lambda i: abs(total_bytes[i] - 40 * 2**30), default=0)
+
+
 class Gpu:
     """One GPU through NVML. A counter it does not support reads as None and is listed in `unsupported`."""
 
@@ -42,7 +49,9 @@ class Gpu:
         if count == 0:
             raise UserError("No NVIDIA GPU found. Check with: nvidia-smi")
         names = [self._text(nv.nvmlDeviceGetName(nv.nvmlDeviceGetHandleByIndex(i))) for i in range(count)]
-        self.index = next((i for i, name in enumerate(names) if "A100" in name), 0)
+        self.count = count
+        sizes = [nv.nvmlDeviceGetMemoryInfo(nv.nvmlDeviceGetHandleByIndex(i)).total for i in range(count)]
+        self.index = choose_gpu(names, sizes)
         self.name = names[self.index]
         self.handle = nv.nvmlDeviceGetHandleByIndex(self.index)
 
@@ -122,8 +131,9 @@ class Gpu:
             "pcie_rx_bytes": rx,
         }
 
-    def processes(self) -> list[int]:
-        found = self._try("process list", self.nv.nvmlDeviceGetComputeRunningProcesses, self.handle)
+    def processes(self, index: int | None = None) -> list[int]:
+        handle = self.handle if index is None else self.nv.nvmlDeviceGetHandleByIndex(index)
+        found = self._try("process list", self.nv.nvmlDeviceGetComputeRunningProcesses, handle)
         return [p.pid for p in found or []]
 
     def mig_enabled(self) -> bool:
@@ -147,6 +157,7 @@ class Gpu:
         return {
             "name": self.name,
             "index": self.index,
+            "gpus_in_server": self.count,
             "bus_id": self.bus_id(),
             "driver": self.driver_version(),
             "memory_total_bytes": self.memory_total_bytes(),
@@ -282,6 +293,8 @@ class Series:
                         continue  # a line cut short by a crash, or a second header after a resume
                     if parsed.get("epoch") is not None:
                         self.rows.append(parsed)
+        epochs = [r["epoch"] for r in self.rows]
+        self.clock_went_back = any(b < a for a, b in itertools.pairwise(epochs))
         self.rows.sort(key=lambda r: r["epoch"])
         self.times = [r["epoch"] for r in self.rows]
 

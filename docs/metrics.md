@@ -4,8 +4,9 @@ One request at a time, greedy decoding, exact output length, prefix cache off. A
 and one shape, written `PxN`: P prompt tokens, N output tokens. Names are the columns of `summary.csv`.
 
 Each cell warms up (at least 1 request and 3 s), then repeats the same request for at least 30 s and 6 requests
-(3 for the 70B). **Speed and energy come from the same requests in the same window.** Nothing is written to disk in
-the window and Python's garbage collector is off. `busy_fraction` is the share of the window spent inside requests.
+(3 for the 70B). **Speed and energy come from the same requests in the same window.** In the window, the measuring
+process writes nothing to disk and has Python's garbage collector off; vLLM's own process and the power samplers work
+as usual. `busy_fraction` is the share of the window spent inside requests.
 
 ## Speed
 
@@ -39,7 +40,8 @@ vLLM can deliver two tokens in one item. Then the gaps are not known, so `itl_*`
 | `..._net` | the same after subtracting idle power x time |
 
 `host_power_w` is server power minus GPU power: CPUs, RAM, fans and power supply losses. Idle power is measured for
-60 s before the first model loads. A second idle period, with the 8B in BF16 loaded, is only reported.
+60 s before the first model loads, after 30 s of rest. A second idle period, with the 8B in BF16 loaded, is only
+reported. In a server with several GPUs, server and host power include all of them.
 
 Limits:
 
@@ -48,6 +50,8 @@ Limits:
   single request would not.
 - A server's power reading can refresh more slowly than it is read. `./bench doctor` and the report say how often it
   really changed. Windows of 30 s are long compared with a refresh of 1 or 2 s, but not with one of 10 s.
+- These cases add a line to `warnings`: a reading that stays the same for over 10 s or refreshes slower than every 5 s,
+  server power below GPU power, an idle period that was not steady, a negative net energy, a clock that went back.
 
 ## Memory traffic
 
@@ -55,13 +59,19 @@ Limits:
 | --- | --- |
 | `hbm_read_gbps_nominal` | (weights read per token on the GPU + KV cache read) x `decode_tps`. **Not measured.** |
 | `hbm_fraction_of_peak_nominal` | the same / 1555 GB/s, the data sheet peak |
-| `pcie_bytes_per_step_nominal` | bytes of weights in host RAM: each crosses PCIe once per pass. **Not measured.** |
+| `pcie_bytes_per_step_nominal` | bytes of weights in host RAM: each crosses PCIe once per output token. **Not measured.** |
 | `pcie_gbps_measured` | bytes received by the GPU / window length |
-| `pcie_bytes_per_step_measured` | bytes received by the GPU / number of passes |
-| `pcie_source` | `byte counter`, or `sampled throughput` if the counter is missing or contradicts the samples |
+| `pcie_bytes_per_step_measured` | bytes received by the GPU / number of passes, prompt included |
+| `pcie_bytes_per_output_token_measured` | (bytes per request of `PxN` - of `Px1`) / (N - 1) |
+| `pcie_source` | `byte counter`, or `sampled throughput` if the counter is missing or well below the samples |
 
 "KV cache read" uses the average length during decoding, P + N/2. A step is one forward pass: one per 8,192 prompt
 tokens, then one per output token after the first.
+
+Compare the nominal PCIe value with `pcie_bytes_per_output_token_measured`; a difference of more than about 25% adds a
+warning. Do not compare it with the prompt: with the UVA method the GPU reads host RAM directly, and a long prompt may
+read the same weights several times. With the `prefetch` method, weights are first copied to GPU memory, so they count
+as GPU memory reads too.
 
 ## Reading the comparisons
 

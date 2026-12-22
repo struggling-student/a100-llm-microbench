@@ -196,6 +196,79 @@ def test_pcie_falls_back_when_the_counter_contradicts_the_samples(run):
     assert r["throttle"] == "power cap"
 
 
+def rewrite_power(run, watts):
+    rows = [f"{t / 2},{watts(t / 2)}" for t in range(1780, 2400)]
+    (run / "node.csv").write_text("\n".join(["epoch,power_w", *rows]) + "\n")
+
+
+def test_a_stuck_server_reading_is_flagged(run):
+    rewrite_power(run, lambda t: 150 if t > 1090 else 500 + int(2 * t) % 3)
+    rows, _ = rows_of(run)
+    assert rows["128x32"]["host_power_w"] == pytest.approx(-50)
+    assert "below the GPU's" in rows["128x32"]["warnings"]
+    edit(run / "cells" / f"{LOAD}__128x32" / "cell.json", lambda c: c["window"].update(end_epoch=1112))
+    assert "did not change for 12 s" in rows_of(run)[0]["128x32"]["warnings"]
+    assert "did not change" not in rows["128x1"]["warnings"]
+
+
+def test_an_idle_baseline_that_drifts_is_flagged(run):
+    rewrite_power(run, lambda t: 750 - 4 * (t - 900) if t < 960 else 500)
+    r = rows_of(run)[0]["128x1"]
+    assert "idle power was not steady" in r["warnings"]
+    assert r["server_energy_per_request_net_j"] < 0
+    assert "server net energy is negative" in r["warnings"]
+
+
+def offload(cell, backend, received):
+    cell.update(offload_gib=1)
+    cell["engine"].update(offload_backend=backend, offloaded_bytes=1_000_000_000)
+    cell["window"]["pcie_rx_bytes"] = [0, received]
+
+
+@pytest.mark.parametrize(("per_token", "good"), [(1.0e9, True), (0.0, False), (5e9, False)])
+def test_offloaded_weights_must_show_up_as_pcie_traffic(run, per_token, good):
+    # A long prompt may read the same weights many times: that is in both cells and cancels out.
+    prefill = 16e9
+    for shape, requests, steps in (("128x1", 10, 0), ("128x32", 5, 31)):
+        received = requests * (prefill + steps * per_token)
+        path = run / "cells" / f"{LOAD}__{shape}" / "cell.json"
+        edit(path, lambda c, received=received: offload(c, "uva", received))
+    r = rows_of(run)[0]["128x32"]
+    assert r["pcie_bytes_per_output_token_measured"] == pytest.approx(per_token)
+    assert (metrics.TRAFFIC_MISMATCH not in r["warnings"]) == good
+
+
+def test_prefetched_weights_are_read_from_gpu_memory(run):
+    plain = rows_of(run)[0]["128x32"]["hbm_read_gbps_nominal"]
+    path = run / "cells" / f"{LOAD}__128x32" / "cell.json"
+    edit(path, lambda c: offload(c, "prefetch", 0))
+    assert rows_of(run)[0]["128x32"]["hbm_read_gbps_nominal"] == pytest.approx(plain)
+    edit(path, lambda c: offload(c, "uva", 0))
+    assert rows_of(run)[0]["128x32"]["hbm_read_gbps_nominal"] == pytest.approx(plain - 50)  # 1 GB x 50/s
+
+
+def test_measured_power_survives_a_resume_without_power(run):
+    edit(run / "environment.json", lambda e: e.update(no_server_power="switched off"))
+    assert rows_of(run)[0]["128x1"]["server_avg_power_w"] == pytest.approx(500)
+    (run / "node.csv").unlink()
+    r = rows_of(run)[0]["128x1"]
+    assert r["server_avg_power_w"] is None and "switched off" in r["null_reasons"]
+
+
+def test_other_gpus_and_impossible_values_are_flagged(run):
+    edit(run / "environment.json", lambda e: e["gpu"].update(gpus_in_server=3))
+    edit(run / "cells" / f"{LOAD}__128x32" / "cell.json", lambda c: c.update(read_bytes=50_000_000_000))
+    r = rows_of(run)[0]["128x32"]
+    assert "include 2 other GPU(s)" in r["warnings"]
+    assert "above the GPU's peak" in r["warnings"]
+
+
+def test_a_clock_that_goes_back_is_flagged(run):
+    with open(run / "node.csv", "a") as out:
+        out.write("1105.5,900\n1198,500\n")
+    assert "clock went backwards" in rows_of(run)[0]["128x32"]["warnings"]
+
+
 def test_unsteady_cells_are_flagged(run):
     path = run / "cells" / f"{LOAD}__128x32" / "requests.jsonl.gz"
     with gzip.open(path, "wt") as out:

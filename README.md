@@ -15,7 +15,7 @@ Measures the speed, memory traffic and energy of Llama models on one NVIDIA A100
 | --- | --- |
 | Speed | time to first token, prompt and output tokens per second, time between tokens |
 | Energy | joules per token and per request, for the GPU and for the whole server (through `ipmitool`) |
-| Memory | bytes read from GPU memory per token; real PCIe traffic when weights stay in host RAM |
+| Memory | PCIe traffic when weights stay in host RAM (measured); GPU memory bandwidth (estimated from sizes) |
 | Models | Llama 3.2 1B, 3.1 8B (FP32, BF16, INT8) and 3.1 70B (INT8, larger than the GPU's memory) |
 
 The prompts are the same token IDs as in the companion

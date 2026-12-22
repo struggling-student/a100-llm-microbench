@@ -15,6 +15,11 @@ from .config import Plan, write_json
 from .telemetry import THROTTLE_BITS, Series
 
 CV_LIMIT = 0.05
+UNCHANGED_LIMIT_S = 10  # a server power reading that stays the same this long is suspect
+SLOW_REFRESH_S = 5
+IDLE_DRIFT_LIMIT = 0.03
+PCIE_GBPS_PER_LANE = {1: 0.25, 2: 0.5, 3: 0.985, 4: 1.969, 5: 3.938}
+TRAFFIC_MISMATCH = "PCIe traffic does not match the weights in host RAM"
 LATENCIES = ["ttft_s", "prefill_tps", "decode_tps", "itl_p50_s", "itl_p99_s", "e2e_s"]
 ENERGIES = [
     f"{who}_{what}"
@@ -31,7 +36,8 @@ COLUMNS = [
     "merged_requests", *ENERGIES, "host_power_w",
     "weights_on_gpu_bytes", "weights_in_host_bytes", "kv_cache_bytes", "gpu_memory_peak_bytes",
     "hbm_read_gbps_nominal", "hbm_fraction_of_peak_nominal", "pcie_bytes_per_step_nominal",
-    "pcie_bytes_per_step_measured", "pcie_gbps_measured", "pcie_source",
+    "pcie_bytes_per_step_measured", "pcie_bytes_per_output_token_measured", "pcie_gbps_measured",
+    "pcie_source",
     "pcie_gen", "pcie_width", "sm_mhz_mean", "temp_c_max", "throttle", "cv_flag", "warnings", "null_reasons",
 ]  # fmt: skip
 
@@ -99,10 +105,9 @@ def window_energy(window: dict, node_t: list, node_w: list, no_server: str | Non
         gpu, why = None, "the GPU energy counter went backwards"
     else:
         gpu, why = (b - a) / 1000, None
-    if no_server:
-        server, server_why = None, no_server
-    else:
-        server, server_why = energy.integrate(node_t, node_w, start, end)
+    server, server_why = energy.integrate(node_t, node_w, start, end)
+    if server is None and no_server:
+        server_why = no_server
     return {
         "seconds": end - start,
         "gpu": gpu,
@@ -114,11 +119,18 @@ def window_energy(window: dict, node_t: list, node_w: list, no_server: str | Non
 
 def idle_power(idle: dict | None, node_t: list, node_w: list, no_server: str | None) -> dict:
     if not idle:
-        return {"gpu": None, "server": None, "reason": "no idle baseline"}
+        return {"gpu": None, "server": None, "reason": "no idle baseline", "warning": None}
     joules = window_energy(idle, node_t, node_w, no_server)
+    start, end = idle["start_epoch"], idle["end_epoch"]
+    middle = (start + end) / 2
+    halves = [energy.integrate(node_t, node_w, a, b)[0] for a, b in ((start, middle), (middle, end))]
+    warning = None
+    if None not in halves and abs(halves[1] - halves[0]) > IDLE_DRIFT_LIMIT * halves[0]:
+        first, second = (h / (middle - start) for h in halves)
+        warning = f"idle power was not steady ({first:.0f} W, then {second:.0f} W), so net values are shifted"
     return {
         who: None if joules[who] is None else joules[who] / joules["seconds"] for who in ("gpu", "server")
-    } | {"reason": "no idle baseline", "seconds": joules["seconds"]}
+    } | {"reason": "no idle baseline", "warning": warning}
 
 
 def _latency(row: Row, requests: list[dict], p: int, n: int) -> None:
@@ -172,9 +184,14 @@ def _pcie(row: Row, cell: dict, samples: list[dict], passes: int) -> None:
     if counted is not None and sampled is not None and max(counted, sampled) > 0.5:
         if counted < 0.75 * sampled:
             value, source = sampled, "sampled throughput"
-            row.notes.append(f"the PCIe byte counter ({counted:.1f} GB/s) is below the samples; samples used")
+            row.notes.append(
+                f"the PCIe byte counter ({counted:.1f} GB/s) is below the samples, so the samples are used"
+            )
         elif sampled < 0.75 * counted:
             row.notes.append(f"PCIe: counter {counted:.1f} GB/s, samples {sampled:.1f} GB/s")
+    limit = PCIE_GBPS_PER_LANE.get(int(row["pcie_gen"] or 0), math.inf) * (row["pcie_width"] or 0)
+    if value is not None and limit and value > 1.05 * limit:
+        row.notes.append(f"PCIe traffic of {value:.0f} GB/s is more than the link can carry ({limit:.0f})")
     row.put("pcie_gbps_measured", value, "the GPU has no usable PCIe counter")
     row["pcie_source"] = source if value is not None else None
     row.put(
@@ -210,6 +227,8 @@ def cell_row(cell: dict, requests: list[dict], joules: dict, gpu: Series) -> Row
         row.put("host_power_w", None, joules["server_reason"] or joules["gpu_reason"])
     else:
         row["host_power_w"] = row["server_avg_power_w"] - row["gpu_avg_power_w"]
+        if row["host_power_w"] <= 0:
+            row.notes.append("the server's power is below the GPU's, so one of the two readings is wrong")
 
     samples = gpu.window(window["start_epoch"], window["end_epoch"])
     _telemetry(row, samples)
@@ -239,15 +258,19 @@ def cell_row(cell: dict, requests: list[dict], joules: dict, gpu: Series) -> Row
         row.put("hbm_read_gbps_nominal", None, why)
         row.put("hbm_fraction_of_peak_nominal", None, why)
     else:
-        per_step = cell["read_bytes"] - offloaded + cell["kv_bytes_per_token"] * (p + n / 2)
+        # UVA kernels read host RAM directly. Prefetch first copies the weights into GPU memory.
+        over_pcie_only = 0 if info["offload_backend"] == "prefetch" else offloaded
+        per_step = cell["read_bytes"] - over_pcie_only + cell["kv_bytes_per_token"] * (p + n / 2)
         row["hbm_read_gbps_nominal"] = per_step * row["decode_tps"] / 1e9
         row["hbm_fraction_of_peak_nominal"] = row["hbm_read_gbps_nominal"] / capacity.HBM_PEAK_GBPS
+        if row["hbm_fraction_of_peak_nominal"] > 1:
+            row.notes.append("the nominal bandwidth is above the GPU's peak, so a speed or a size is wrong")
 
     outputs = cell["outputs"]
     if outputs["distinct_outputs"] > 1:
         row.notes.append(f"greedy decoding gave {outputs['distinct_outputs']} different outputs")
     if n >= 32 and outputs["distinct_tokens"] <= 2:
-        row.notes.append("the output repeats one or two tokens; the model may not have loaded correctly")
+        row.notes.append("the output repeats one or two tokens, the model may not have loaded correctly")
     return row
 
 
@@ -262,7 +285,12 @@ def _net_and_per_token(rows: dict[str, Row], cells: dict[str, dict], idle: dict)
             if gross is None or idle[who] is None:
                 row.put(f"{who}_energy_per_request_net_j", None, why or idle["reason"])
             else:
-                row[f"{who}_energy_per_request_net_j"] = gross - idle[who] * seconds
+                net = gross - idle[who] * seconds
+                row[f"{who}_energy_per_request_net_j"] = net
+                if net < 0:
+                    row.notes.append(
+                        f"{who} net energy is negative, so the idle power is wrong for this cell"
+                    )
     for name, row in rows.items():
         cell = cells[name]
         n, p = cell["output_tokens"], cell["input_tokens"]
@@ -273,6 +301,7 @@ def _net_and_per_token(rows: dict[str, Row], cells: dict[str, dict], idle: dict)
                 single = None
             elif cells[single_name]["load_instance"] != cell["load_instance"]:
                 row.notes.append("the Px1 cell was measured in another engine process (resumed run)")
+        _pcie_per_token(row, cell, single, cells.get(single_name))
         for who in ("gpu", "server"):
             for net in ("", "_net"):
                 own = row[f"{who}_energy_per_request{net}_j"]
@@ -290,7 +319,41 @@ def _net_and_per_token(rows: dict[str, Row], cells: dict[str, dict], idle: dict)
                 value = energy.per_output_token(own, base, n)
                 row[output] = value
                 if value < 0:
-                    row.notes.append(f"{output} is negative; the difference is below the noise")
+                    row.notes.append(f"{output} is negative, the difference is below the noise")
+
+
+def _pcie_per_token(row: Row, cell: dict, single: Row | None, single_cell: dict | None) -> None:
+    """PCIe bytes of one decode step, by the same subtraction as energy. Shows if weights really cross."""
+    name, n = "pcie_bytes_per_output_token_measured", cell["output_tokens"]
+    if n == 1:
+        row.put(name, None, "one output token")
+        return
+    if row["pcie_gbps_measured"] is None or single is None or single["pcie_gbps_measured"] is None:
+        row.put(name, None, row.reasons.get("pcie_gbps_measured", "no usable Px1 cell in the same load"))
+        return
+
+    def per_request(r: Row, c: dict) -> float:
+        return r["pcie_gbps_measured"] * 1e9 * c["window"]["seconds"] / c["window"]["requests"]
+
+    row[name] = energy.per_output_token(per_request(row, cell), per_request(single, single_cell), n)
+    nominal = row["pcie_bytes_per_step_nominal"]
+    if nominal and not 0.8 <= row[name] / nominal <= 1.3:
+        row.notes.append(
+            f"{TRAFFIC_MISMATCH}: {row[name] / 1e9:.2f} GB per token, {nominal / 1e9:.2f} expected"
+        )
+
+
+def _server_reading(row: Row, window: dict, node: Series, node_t: list, node_w: list, slow: bool) -> None:
+    """A power reading can arrive on time and still be old."""
+    if row["server_avg_power_w"] is None:
+        return
+    still = energy.longest_unchanged_s(node_t, node_w, window["start_epoch"], window["end_epoch"])
+    if still > UNCHANGED_LIMIT_S:
+        row.notes.append(f"the server's power reading did not change for {still:.0f} s, it may be stuck")
+    if slow:
+        row.notes.append(f"the server's power reading changes less than every {SLOW_REFRESH_S} s")
+    if node.clock_went_back:
+        row.notes.append("the system clock went backwards during the run, power may belong to another cell")
 
 
 def _compare_offload_outputs(rows: dict[str, Row], cells: dict[str, dict]) -> None:
@@ -310,7 +373,10 @@ def compute(run_dir: Path) -> tuple[list[dict], dict]:
     """Rebuild every cell's metrics from raw data. Returns the rows in plan order and the idle powers."""
     plan = Plan.from_dict(json.loads((run_dir / "plan.json").read_text()))
     environment = json.loads((run_dir / "environment.json").read_text())
-    node_t, node_w = Series(run_dir / "node.csv").column("power_w")
+    node = Series(run_dir / "node.csv")
+    node_t, node_w = node.column("power_w")
+    slow = (energy.refresh_interval_s(node_t, node_w) or 0) > SLOW_REFRESH_S
+    others = environment["gpu"].get("gpus_in_server", 1) - 1
     gpu = Series(run_dir / "gpu.csv")
     no_server = environment.get("no_server_power")
     idles = environment.get("idle", {})
@@ -335,6 +401,11 @@ def compute(run_dir: Path) -> tuple[list[dict], dict]:
             requests = [json.loads(line) for line in handle]
         joules = window_energy(cell["window"], node_t, node_w, no_server)
         cells[name], rows[name] = cell, cell_row(cell, requests, joules, gpu)
+        _server_reading(rows[name], cell["window"], node, node_t, node_w, slow)
+        if others > 0 and joules["server"] is not None:
+            rows[name].notes.append(f"server and host power include {others} other GPU(s)")
+        if idle["empty"]["warning"]:
+            rows[name].notes.append(idle["empty"]["warning"])
     _net_and_per_token(rows, cells, idle["empty"])
     _compare_offload_outputs(rows, cells)
 
