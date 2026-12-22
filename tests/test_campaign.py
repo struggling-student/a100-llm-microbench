@@ -98,7 +98,7 @@ def test_smoke(bench):
     code, text = bench.run("pack", path.name)
     assert code == 1  # without --fake it is not even found among the real runs
     code, text = bench.run("pack", path.name, "--fake")
-    assert code == 0, text
+    assert code == 0 and f"Packed the run {path.name}" in text, text
     with tarfile.open(ROOT / f"FAKE_{path.name}.tar.gz") as archive:
         for member in archive.getmembers():
             assert str(Path.home()).encode() not in archive.extractfile(member).read(), member.name
@@ -133,6 +133,11 @@ def test_both_offload_backends_failing_still_finishes(bench):
     code, text, _, rows = bench.campaign("run", "--suite", "overflow", faults="load-fail=overflow")
     assert code == 0 and "0 of 4 cells finished" in text
     assert all("did not load" in r["warnings"] for r in rows.values())
+
+
+def test_smoke_can_pass_without_server_power(bench):
+    code, text, _, _ = bench.campaign("smoke", "--no-server-power")
+    assert code == 0 and "skip server power" in text and "Everything works" in text, text
 
 
 def test_missing_counters_are_reported_not_zero(bench):
@@ -178,7 +183,7 @@ def test_ctrl_c_then_resume(bench):
     text = process.communicate(timeout=30)[0]
     assert process.returncode == 130, text
     assert "Traceback" not in text
-    assert "--resume" in text
+    assert f"--resume {path.name} --fake" in text
     assert wait_until_gone(children) == []
     done = {p: p.stat().st_mtime for p in path.glob("cells/*/requests.jsonl.gz")}
     assert 1 <= len(done) < 8

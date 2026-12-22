@@ -61,11 +61,19 @@ def dispatch(args: argparse.Namespace) -> int:
         print(f"Wrote {run_dir.name}/summary.csv and report.md")
         return 0
     archive = report.pack(run_dir, args.fake)
-    print(f"{archive.name}  {archive.stat().st_size / 1e6:.1f} MB\nSend this file back.")
+    print(f"Packed the run {run_dir.name}")
+    others = [p.name for p in campaign.all_runs(args.fake) if p != run_dir]
+    if others:
+        print(f"Not packed: {', '.join(others)}. To pack one of them: ./bench pack NAME")
+    print(f"\n{archive}  ({archive.stat().st_size / 1e6:.1f} MB)")
+    print("Send this file to the person who asked you to run the benchmark.")
     return 0
 
 
 def main() -> int:
+    if len(sys.argv) == 1:
+        parser().print_help()
+        return 1
     args = parser().parse_args()
     try:
         return dispatch(args)

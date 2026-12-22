@@ -37,6 +37,8 @@ if [[ $(uname -m) == x86_64 ]]; then # the CUDA wheels exist only there
 fi
 check "setup leaves the clone clean" test -z "$(git status --porcelain)"
 
+du -shc ~/.cache/uv ~/.local/share/uv .venv | sed 's/^/size: /' || true
+
 echo "== the power sampler, through sudo"
 rows() { grep -cE '^[0-9]+\.[0-9]+,412$' "$1" || true; }
 printf -v comma '%.1f' 1,5 2>/dev/null || true

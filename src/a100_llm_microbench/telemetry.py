@@ -45,7 +45,7 @@ class Gpu:
             nv.nvmlInit()
             count = nv.nvmlDeviceGetCount()
         except nv.NVMLError as exc:
-            raise UserError(f"The NVIDIA driver does not answer ({exc}). Check it with: nvidia-smi") from exc
+            raise UserError(f"The NVIDIA driver does not answer ({exc})") from exc
         if count == 0:
             raise UserError("No NVIDIA GPU found. Check with: nvidia-smi")
         names = [self._text(nv.nvmlDeviceGetName(nv.nvmlDeviceGetHandleByIndex(i))) for i in range(count)]

@@ -27,7 +27,10 @@ HOW_TO_READ = """\
 
 
 def _n(value, digits: int = 1, scale: float = 1.0) -> str:
-    return "-" if value is None else f"{value * scale:,.{digits}f}"
+    if value is None:
+        return "-"
+    text = f"{value * scale:,.{digits}f}"
+    return text.removeprefix("-") if float(text.replace(",", "")) == 0 else text
 
 
 def _table(header: list[str], rows: list[list[str]]) -> str:
@@ -86,6 +89,8 @@ def markdown(run_dir: Path, rows: list[dict], idle: dict) -> str:
     if env["fake"]:
         out.append("> **FAKE RUN.** Made without a GPU to test the pipeline. These numbers mean nothing.\n")
     out.append(f"{len(ok)} of {len(rows)} cells measured.\n")
+    out.append("A cell is one model, one precision and one shape. The shape "
+               "128x32 means 128 prompt tokens and 32 output tokens.\n")  # fmt: skip
     out += ["## Machine\n", *_machine(env), ""]
 
     main = [r for r in ok if r["suite"] == "memory"] or [r for r in ok if r["suite"] == "smoke"]
@@ -157,10 +162,15 @@ def markdown(run_dir: Path, rows: list[dict], idle: dict) -> str:
     every = [n for n in ok[0]["warnings"].split("; ") if n] if len(ok) > 1 else []
     every = [n for n in every if all(n in r["warnings"].split("; ") for r in ok)]
     notes = [f"- **all cells**: {n}" for n in every]
+    missing: dict[tuple, list[str]] = {}
     for r in rows:
         own = "; ".join(n for n in r["warnings"].split("; ") if n not in every)
-        if own:
-            notes.append(f"- `{r['cell']}` {'**not measured**: ' if r['status'] != 'ok' else ''}{own}")
+        if r["status"] != "ok":
+            load, shape = r["cell"].rsplit("__", 1)
+            missing.setdefault((load, own), []).append(shape)
+        elif own:
+            notes.append(f"- `{r['cell']}` {own}")
+    notes += [f"- `{load}` **not measured** ({' '.join(s)}): {why}" for (load, why), s in missing.items()]
     notes += [f"- `{s['cell']}` skipped: {s['reason']}" for s in skipped]
     notes += [f"- {event}" for event in env["events"]]
     out += [*(notes or ["None."]), "", "## How to read this\n", HOW_TO_READ, ""]

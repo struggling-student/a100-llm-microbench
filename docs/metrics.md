@@ -73,6 +73,22 @@ warning. Do not compare it with the prompt: with the UVA method the GPU reads ho
 read the same weights several times. With the `prefetch` method, weights are first copied to GPU memory, so they count
 as GPU memory reads too.
 
+In column names, `gbps` means gigabytes (10^9 bytes) per second.
+
+## Other columns
+
+| Column | Meaning |
+| --- | --- |
+| `status` | `ok`, `failed`, or `missing` (not run yet); the reason is in `warnings` |
+| `offload_gib`, `offload_backend` | GiB of weights asked to stay in host RAM, and vLLM's method (`uva` or `prefetch`) |
+| `requests`, `window_s` | requests in the window, and its length in seconds |
+| `weights_on_gpu_bytes`, `weights_in_host_bytes` | where the weights are, read from the loaded model |
+| `kv_cache_bytes` | KV cache reserved on the GPU, a little more than the longest request needs |
+| `gpu_memory_peak_bytes` | highest GPU memory in use, sampled about ten times per second |
+| `sm_mhz_mean`, `temp_c_max` | mean GPU clock and highest GPU temperature in the window |
+| `pcie_gen`, `pcie_width` | highest PCIe generation and lanes seen in the window; both drop when the GPU is idle |
+| `throttle` | what limited the clocks: `power cap` is common under load, `thermal` is a cooling problem |
+
 ## Reading the comparisons
 
 - **FP32 and BF16 do not use the same attention kernel.** FlashAttention only supports 16-bit types. Part of the

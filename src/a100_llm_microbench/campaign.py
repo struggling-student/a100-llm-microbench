@@ -32,21 +32,25 @@ def results_root(fake: bool) -> Path:
     return ROOT / ("results-fake" if fake else "results")
 
 
-def find_run(name: str | None, fake: bool, full_only: bool = False) -> Path:
-    """A run by name or path, or the newest one. A full campaign is preferred over a smoke run."""
+def all_runs(fake: bool) -> list[Path]:
+    """Oldest first: the names start with the time."""
+    return sorted(p.parent.resolve() for p in results_root(fake).glob("*/plan.json"))
+
+
+def find_run(name: str | None, fake: bool, not_smoke: bool = False) -> Path:
+    """A run by name or path, or the newest one."""
     root = results_root(fake)
     if name:
         for candidate in (Path(name), root / name):
             if (candidate / "plan.json").exists():
                 return candidate.resolve()
         raise UserError(f"No run called '{name}'. List them with: ls {root.name}")
-    runs = sorted(p.parent for p in root.glob("*/plan.json"))
-    full = [r for r in runs if not r.name.endswith("_smoke")]
-    if full:
-        return full[-1]
-    if runs and not full_only:
+    runs = [r for r in all_runs(fake) if not (not_smoke and r.name.endswith("_smoke"))]
+    if runs:
         return runs[-1]
-    raise UserError(f"No results in {root.name}/ yet. Start with: ./bench run")
+    if not_smoke:
+        raise UserError("There is no run to resume. Start one with: ./bench run")
+    raise UserError(f"No results in {root.name}/ yet. Start with: ./bench smoke")
 
 
 def _text(command: list[str]) -> str | None:
@@ -329,7 +333,8 @@ class Campaign:
         prefetch, first = False, True
         while shapes:
             how = " with the prefetch backend" if prefetch else ""
-            print(f"        loading {load.id}{how}", flush=True)
+            minutes = max(1, round(capacity.estimate_load_s(load) / 60))
+            print(f"        loading {load.id}{how} (about {minutes} min, estimate)", flush=True)
             try:
                 done, failed, error = self.attempt(load, shapes, prefetch, folder)
             except EngineFailure as exc:
@@ -385,7 +390,11 @@ class Campaign:
         report.rebuild(self.run_dir)
         if interrupted:
             flag = " --fake" if self.fake else ""
-            print(f"Stopped. Finished cells are saved. Continue with: ./bench run --resume{flag}")
+            if self.plan.suites == ["smoke"]:
+                print(f"Stopped. Start again with: ./bench smoke{flag}")
+            else:
+                name = self.run_dir.name
+                print(f"Stopped. Finished cells are saved. Continue with: ./bench run --resume {name}{flag}")
             raise SystemExit(130)
 
     def refresh_report(self) -> None:
@@ -425,7 +434,9 @@ def _clock(seconds: float) -> str:
 
 def _estimate(plan: Plan) -> float:
     cells = sum(capacity.estimate_cell_s(load, Shape.parse(shape)) for load, shape in plan.cells)
-    return cells + sum(capacity.estimate_load_s(load) for load in plan.loads)
+    protocol = plan.loads[0].protocol
+    idle = protocol["settle_seconds"] + protocol["idle_seconds"]
+    return idle + cells + sum(capacity.estimate_load_s(load) for load in plan.loads)
 
 
 def show_plan(names: list[str]) -> int:
@@ -485,15 +496,23 @@ def _new_run_dir(root: Path, ending: str) -> Path:
             time.sleep(0.2)
 
 
+def _warn_without_tmux() -> None:
+    if os.environ.get("SSH_CONNECTION") and not (os.environ.get("TMUX") or os.environ.get("STY")):
+        print("Warning: not inside tmux. If your connection drops, the run stops.")
+        print("To be safe, press Ctrl-C, type: tmux new -A -s bench   and start again there.\n", flush=True)
+
+
 def start(names: list[str], *, fake: bool, server_power: bool, resume: str | None = None) -> Path:
     """Run a campaign, or resume one (`resume` is its name, or "" for the newest). Returns its directory."""
     signal.signal(signal.SIGTERM, _as_interrupt)
     signal.signal(signal.SIGHUP, _as_interrupt)
+    _warn_without_tmux()
     run_dir = None
     if resume is not None:
-        run_dir = find_run(resume or None, fake, full_only=True)
+        run_dir = find_run(resume or None, fake, not_smoke=True)
         plan = Plan.from_dict(json.loads((run_dir / "plan.json").read_text()))
         names = plan.suites
+        print(f"Resuming {run_dir.name}")
     if fake:
         from .fake_engine import PROTOCOL, FakeGpu
 
@@ -541,8 +560,8 @@ def finish_run(run_dir: Path, fake: bool) -> int:
     if failed:
         for row in failed:
             print(f"  not measured: {row['cell']}: {row['warnings']}")
-        print(f"Try these again with: ./bench run --resume{' --fake' if fake else ''}")
-    print(f"Next: ./bench pack{' --fake' if fake else ''}")
+        print(f"Try these again with: ./bench run --resume {run_dir.name}{' --fake' if fake else ''}")
+    print(f"Next: ./bench pack {run_dir.name}{' --fake' if fake else ''}")
     return 0
 
 
@@ -567,19 +586,21 @@ def smoke_verdict(run_dir: Path) -> int:
             shares.append((cell["engine"]["numa"] or {}).get("local_share"))
         numa_good = bool(shares) and all(s is not None and s >= 0.9 for s in shares)
         numa_text = f"memory on node {env['numa']['node']}"
+    no_power = "no_server_power" in env
     traffic = "PCIe traffic matches the weights in host RAM"
     checks = [
         (len(ok) == len(rows), f"{len(ok)} of {len(rows)} cells finished"),
         (bool(offloaded) and not any(map(damaged, offloaded)), "INT8 with weights in host RAM, same output"),
         (every("gpu_avg_power_w"), "GPU energy counter"),
-        (every("server_avg_power_w"), "server power"),
+        (every("server_avg_power_w") or no_power, "server power"),
         (every("pcie_gbps_measured"), "PCIe traffic counters"),
         (bool(offloaded) and not any(metrics.TRAFFIC_MISMATCH in r["warnings"] for r in offloaded), traffic),
         (numa_good, numa_text),
     ]
     print("\nSmoke test")
     for good, text in checks:
-        print(f"  {'ok' if good else 'FAIL':<5}{text}")
+        skipped = no_power and text == "server power"
+        print(f"  {'skip' if skipped else 'ok' if good else 'FAIL':<5}{text}")
     for row in rows:
         if row["status"] != "ok":
             print(f"       {row['cell']}: {row['warnings']}")
@@ -588,4 +609,5 @@ def smoke_verdict(run_dir: Path) -> int:
         print(f"\nEverything works. Details: {path}/report.md\nNext: ./bench download")
         return 0
     print(f"\nSomething needs a look. Details: {path}/report.md and {path}/logs/")
+    print(f"To send it: ./bench pack {run_dir.name}{' --fake' if env['fake'] else ''}")
     return 1

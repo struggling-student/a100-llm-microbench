@@ -13,6 +13,7 @@ from pathlib import Path
 from . import capacity, config, energy, telemetry
 
 DRIVER_MIN = 580  # the vLLM 0.34.0 wheel is a CUDA 13 build
+DRIVER_FIX = f"sudo apt install nvidia-driver-{DRIVER_MIN}-server && sudo reboot"
 RESULTS_BYTES = 3e9
 HOST_OVERHEAD_BYTES = 12e9  # the engine process itself
 PINNED_ROUNDING = 1.25  # PyTorch rounds each pinned block up to a power of two
@@ -20,7 +21,7 @@ PINNED_ROUNDING = 1.25  # PyTorch rounds each pinned block up to a power of two
 
 @dataclass
 class Check:
-    status: str  # ok, warn, FAIL
+    status: str  # ok, warn, FAIL, skip
     name: str
     detail: str
     fix: str = ""
@@ -52,7 +53,7 @@ def check_gpu(gpu) -> list[Check]:
         checks.append(
             Check(
                 "FAIL", "driver", f"{driver} is too old, {DRIVER_MIN} or newer is needed (CUDA 13)",
-                f"sudo apt install nvidia-driver-{DRIVER_MIN}-server && sudo reboot",
+                DRIVER_FIX,
             )
         )  # fmt: skip
     total = gpu.memory_total_bytes()
@@ -169,8 +170,9 @@ def run_checks(names: list[str], gpu, server_power: bool = True) -> list[Check]:
                             "use the Linux x86_64 server"))  # fmt: skip
     if shutil.which("tmux") is None:
         checks.append(Check("warn", "tmux", "not installed; the run ends if your connection drops"))
-    checks += check_gpu(gpu)
-    checks += check_numa(gpu, names)
+    if gpu is not None:
+        checks += check_gpu(gpu)
+        checks += check_numa(gpu, names)
     checks.append(check_disk(names))
     if server_power:
         checks.append(check_ipmi())
@@ -186,16 +188,16 @@ def show(checks: list[Check]) -> bool:
 
 def doctor(names: list[str]) -> int:
     print("Checking this server\n")
+    gpu, good = None, True
     try:
         gpu = telemetry.Gpu()
     except config.UserError as exc:
-        fix = f"install NVIDIA driver {DRIVER_MIN} or newer: sudo ubuntu-drivers list --gpgpu"
-        show([Check("FAIL", "driver", str(exc), fix)])
-        return 1
+        good = show([Check("FAIL", "driver", str(exc), DRIVER_FIX)])
+        show([Check("skip", "GPU, NUMA, RAM", "checked once the driver works")])
     if shutil.which("sudo") or os.geteuid() == 0:
         telemetry.ask_for_sudo()
     checks = run_checks(names, gpu)
-    good = show(checks)
+    good = show(checks) and good
     if checks[-1].status == "ok":
         good = show([measure_refresh()]) and good
     missing = missing_checkpoints(names)

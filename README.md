@@ -25,7 +25,8 @@ The prompts are the same token IDs as in the companion
 
 - NVIDIA A100 40 GB with nothing else running on it, and **driver 580 or newer** (check with `nvidia-smi`)
 - Ubuntu 22.04 on x86_64, with `sudo` (to install packages and to read the server's power)
-- 130 GB of free disk, and about 66 GB of free RAM on the CPU socket next to the GPU
+- 130 GB of free disk where you clone this, and HOME_GB GB in your home directory
+- about 66 GB of free RAM on the CPU socket next to the GPU (`./bench doctor` checks this)
 
 No Hugging Face account is needed. The driver, clocks and power limits are never changed.
 
@@ -33,7 +34,7 @@ No Hugging Face account is needed. The driver, clocks and power limits are never
 
 Times marked *est.* are estimates; nobody has measured them yet.
 
-**1. Get the code**, on the disk that has the free space.
+**1. Get the code.**
 
 ```bash
 git clone https://github.com/struggling-student/a100-llm-microbench.git
@@ -41,40 +42,43 @@ cd a100-llm-microbench
 ```
 
 **2. Install** (*est.* 10 minutes). It ends with a check of the server. Success is the word `Ready.`
-Every line marked `FAIL` shows the command that fixes it; then run `./bench doctor` to check again.
+Every line marked `FAIL` shows the command that fixes it. Then run `./bench doctor` to check again.
 
 ```bash
 ./setup.sh
 ```
 
 **3. Try it on the small model** (4.5 GB download, then *est.* 10 minutes). Success is `Everything works.`
+If a line says `FAIL`, stop here and send the file that `./bench pack` makes.
 
 ```bash
 ./bench download --suite smoke
 ./bench smoke
 ```
 
-If one of its lines says `FAIL`, stop here and send the result back with `./bench pack`.
+**4. Open a `tmux` window**, so the next steps go on if your connection drops. The same command brings you back to it
+later. To leave it without stopping anything, press `Ctrl-b`, then `d`.
 
-**4. Download the other models** (98 GB more). If it stops, run it again: it continues.
+```bash
+tmux new -A -s bench
+```
+
+**5. In that window, download the other models** (98 GB: about 35 minutes at 50 MB/s). Success is a last line that
+says `All checkpoints are in models/`. If it stops, run it again: finished files are kept.
 
 ```bash
 ./bench download
 ```
 
-**5. Run everything** (*est.* 2 hours) inside `tmux`, so it goes on if your connection drops.
+**6. In the same window, run everything** (*est.* 2 hours). Type your `sudo` password when asked, once, at the start.
+Do not use the server for anything else meanwhile. Each finished measurement prints one line; a model that fails is
+recorded and the run goes on. Success is a last line that starts with `Next: ./bench pack`.
 
 ```bash
-tmux new -s bench
 ./bench run
 ```
 
-Type your `sudo` password when asked, once, at the start. Then leave with `Ctrl-b` followed by `d`, and come
-back with `tmux attach -t bench`. Do not use the server for anything else meanwhile. Each finished measurement
-prints one line. A model that fails is recorded and the run goes on. Success is a last line that says
-`Next: ./bench pack`.
-
-**6. Send the results.** This writes one `.tar.gz` file and prints its name.
+**7. Pack the results** and send the file it names to the person who asked you to run this.
 
 ```bash
 ./bench pack
@@ -94,11 +98,11 @@ The raw data (every token's time, every power sample) is next to them. `./bench 
 
 | What you see | What to do |
 | --- | --- |
-| Driver too old | `sudo apt install nvidia-driver-580-server`, then reboot |
+| Driver too old, or it does not answer | `sudo apt install nvidia-driver-580-server`, then reboot |
 | GPU in use | `nvidia-smi` shows the process; stop it |
-| Server power not readable | `sudo modprobe -a ipmi_si ipmi_devintf`, or measure without it: `./bench run --no-server-power` |
+| Server power not readable | `sudo modprobe -a ipmi_si ipmi_devintf`; or add `--no-server-power` to `smoke` and `run` |
 | Out of memory | nothing, the run continues; the report lists what was not measured |
-| Run interrupted | `./bench run --resume` keeps finished measurements and does the rest |
+| Run interrupted | go back into `tmux`, then `./bench run --resume`: finished measurements are kept |
 | Not enough disk | clone the repository again on a larger disk; the models are stored inside it |
 
 ## More

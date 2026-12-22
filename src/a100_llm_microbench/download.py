@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
+import signal
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -43,6 +45,12 @@ def verify(key: str) -> None:
     (folder / MARKER).write_text("".join(f"{found[name]}  {name}\n" for name in files))
 
 
+def _stop_now(signum, frame) -> None:
+    """The library would first finish the current file, which can take many minutes."""
+    print("\nStopped. Finished files are kept: run ./bench download again to continue.", flush=True)
+    os._exit(130)
+
+
 def download(names: list[str]) -> int:
     keys = config.checkpoints_for(names)
     todo = [key for key in keys if not is_complete(key)]
@@ -55,11 +63,16 @@ def download(names: list[str]) -> int:
         raise UserError(f"{need / 1e9:.0f} GB to download but {free / 1e9:.0f} GB free. Check: df -h .")
     from huggingface_hub import snapshot_download
     from huggingface_hub.errors import HfHubHTTPError
+    from huggingface_hub.utils import logging
 
+    logging.set_verbosity_error()  # it would recommend a token, which is not needed
+    signal.signal(signal.SIGINT, _stop_now)
     for key in todo:
         spec = config.models()["checkpoints"][key]
         size = config.checkpoint_bytes(key) / 1e9
         print(f"  get   {key}  {size:.1f} GB from {spec['repo']}", flush=True)
+        for left_over in config.checkpoint_dir(key).glob(".cache/**/*.incomplete"):
+            left_over.unlink()  # a file that was cut off starts again, so its old part only takes space
         try:
             snapshot_download(
                 spec["repo"],
@@ -71,7 +84,8 @@ def download(names: list[str]) -> int:
         except (HfHubHTTPError, OSError) as exc:
             reason = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
             raise UserError(
-                f"Download of {spec['repo']} stopped: {reason}\nRun ./bench download again; it continues."
+                f"Download of {spec['repo']} stopped: {reason}\n"
+                "Run ./bench download again; finished files are kept."
             ) from exc
         print("        checking SHA-256", flush=True)
         verify(key)
