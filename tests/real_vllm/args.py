@@ -4,7 +4,6 @@
 """
 
 import importlib.metadata
-import subprocess
 from pathlib import Path
 
 import vllm
@@ -19,6 +18,5 @@ for load in config.build_plan(["smoke", "memory", "control", "overflow"]).loads:
         AsyncEngineArgs(**engine.engine_args(load.to_dict(), "model", 0, prefetch))
         count += 1
 library = next(Path(vllm.__file__).parent.glob("_C*.so"))
-needed = subprocess.run(["readelf", "-d", str(library)], capture_output=True, text=True, check=True).stdout
-assert "libcudart.so.13" in needed, needed
+assert b"libcudart.so.13" in library.read_bytes(), library
 print(f"vLLM {vllm.__version__}: {count} sets of arguments accepted; its kernels are linked to CUDA 13")

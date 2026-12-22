@@ -42,6 +42,7 @@ def engine_args(load: dict, model_path: str, numa_node: int | None, prefetch: bo
         "max_num_seqs": 1,
         "max_num_batched_tokens": MAX_BATCHED_TOKENS,
         "enable_prefix_caching": False,
+        "distributed_executor_backend": "uni",  # model in the engine's own process, no queue between them
         "enforce_eager": load["enforce_eager"],
         "skip_tokenizer_init": True,
         "disable_log_stats": False,

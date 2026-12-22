@@ -96,7 +96,8 @@ def main() -> None:
             delay = r["token_ns"][0] / 1e9 - r["engine_first_token_s"]
             assert 0 <= delay < 0.5, delay
         first = metrics.request_metrics(requests[0], size.input_tokens, size.output_tokens)
-        print(shape, len(requests), "requests", first)
+        slowest = max(r["token_ns"][-1] - r["submit_ns"] for r in requests) / 1e9
+        print(shape, len(requests), "requests", first, f"slowest {slowest:.2f} s")
         outputs = cell["outputs"]
         print("   ", outputs["distinct_outputs"], "distinct output(s)", outputs["first_tokens"][:12])
     info = cell["engine"]

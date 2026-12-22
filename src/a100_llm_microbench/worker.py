@@ -186,6 +186,8 @@ async def run(job: dict, emit) -> None:
         info["load_seconds"] = round(time.monotonic() - began, 1)
         numa, warnings = numa_report(node, info["pid"], before, info["offloaded_bytes"])
         info["numa"] = numa
+        if info["executor"] != "uni":
+            warnings.append(f"vLLM used the {info['executor']} executor; its queue can delay tokens")
         requested = info["uva_bytes_requested"]
         if requested and abs(info["offloaded_bytes"] - requested) > 0.02 * requested:
             warnings.append(
