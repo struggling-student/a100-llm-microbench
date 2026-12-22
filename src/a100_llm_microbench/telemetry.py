@@ -252,11 +252,13 @@ def ask_for_sudo() -> bool:
     """Ask for the password once, now, so nothing asks again hours later."""
     if os.geteuid() == 0:
         return True
-    print("Reading the server's power needs root. sudo may ask for your password once.", flush=True)
-    try:
-        return subprocess.run(["sudo", "-v"]).returncode == 0
+    try:  # some users may use sudo without a password, and yet "sudo -v" would ask for one
+        if subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode == 0:
+            return True
     except FileNotFoundError:
         return False
+    print("Reading the server's power needs root. sudo may ask for your password once.", flush=True)
+    return subprocess.run(["sudo", "-v"]).returncode == 0
 
 
 def read_ipmi_once() -> tuple[int | None, str]:

@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from a100_llm_microbench import metrics
+from a100_llm_microbench import campaign, config, metrics
 from a100_llm_microbench.config import ROOT
 
 BENCH = [sys.executable, "-m", "a100_llm_microbench.cli"]
@@ -167,8 +167,8 @@ def test_merged_items(bench):
     assert r["ttft_s"] > 0 and r["decode_tps"] > 0
 
 
-def start_and_wait_for_cells(bench, cells):
-    process = bench.start("run", "--suite", "control", "--fake")
+def start_and_wait_for_cells(bench, cells, *options):
+    process = bench.start("run", "--suite", "control", "--fake", *options)
     seen = ""
     while seen.count("first token") < cells:
         line = process.stdout.readline()
@@ -195,6 +195,38 @@ def test_ctrl_c_then_resume(bench):
     rows, _ = metrics.compute(path)
     assert {r["status"] for r in rows} == {"ok"}
     assert "resumed at" in (path / "report.md").read_text()
+
+
+def test_resume_keeps_the_run_without_server_power(bench):
+    process, path, _ = start_and_wait_for_cells(bench, 1, "--no-server-power")
+    os.killpg(process.pid, signal.SIGINT)
+    process.communicate(timeout=30)
+    code, text = bench.run("run", "--fake", "--resume", path.name)
+    assert code == 0 and "Without server power, as before" in text, text
+    rows, _ = metrics.compute(path)
+    assert all(r["server_avg_power_w"] is None and "switched off" in r["null_reasons"] for r in rows)
+
+
+def test_resume_without_a_name_finds_the_unfinished_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(campaign, "results_root", lambda fake: tmp_path)
+    plan = config.build_plan(["overflow"])
+    cells = [load.cell_id(shape) for load, shape in plan.cells]
+    for name, statuses in {
+        "1_failed": ["ok", "ok", "ok", "failed"],
+        "2_interrupted": ["ok", "ok"],
+        "3_finished": ["ok"] * 4,
+    }.items():
+        (tmp_path / name).mkdir()
+        config.write_json(tmp_path / name / "plan.json", {**plan.to_dict(), "fake": True})
+        for cell, status in zip(cells, statuses, strict=False):
+            (tmp_path / name / "cells" / cell).mkdir(parents=True)
+            config.write_json(tmp_path / name / "cells" / cell / "cell.json", {"status": status})
+    assert campaign._run_to_resume(True).name == "2_interrupted"
+    shutil.rmtree(tmp_path / "2_interrupted")
+    assert campaign._run_to_resume(True).name == "1_failed"
+    shutil.rmtree(tmp_path / "1_failed")
+    with pytest.raises(config.UserError, match="no unfinished run"):
+        campaign._run_to_resume(True)
 
 
 def test_nothing_survives_a_killed_campaign(bench):

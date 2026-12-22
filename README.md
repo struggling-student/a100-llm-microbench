@@ -52,8 +52,7 @@ Every line marked `FAIL` shows the command that fixes it. Then run `./bench doct
 If a line says `FAIL`, stop here and send the file that `./bench pack` makes.
 
 ```bash
-./bench download --suite smoke
-./bench smoke
+./bench download --suite smoke && ./bench smoke
 ```
 
 **4. Open a `tmux` window**, so the next steps go on if your connection drops. The same command brings you back to it

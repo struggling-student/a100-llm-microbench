@@ -37,7 +37,23 @@ def all_runs(fake: bool) -> list[Path]:
     return sorted(p.parent.resolve() for p in results_root(fake).glob("*/plan.json"))
 
 
-def find_run(name: str | None, fake: bool, not_smoke: bool = False) -> Path:
+def _cell_status(run_dir: Path, cell: str) -> str:
+    path = run_dir / "cells" / cell / "cell.json"
+    return json.loads(path.read_text())["status"] if path.exists() else "missing"
+
+
+def _run_to_resume(fake: bool) -> Path:
+    """The newest run with cells that never ran, else the newest with failed cells."""
+    for wanted in ("missing", "failed"):
+        for run in reversed(all_runs(fake)):
+            plan = Plan.from_dict(json.loads((run / "plan.json").read_text()))
+            cells = [load.cell_id(shape) for load, shape in plan.cells]
+            if not run.name.endswith("_smoke") and wanted in {_cell_status(run, c) for c in cells}:
+                return run
+    raise UserError("There is no unfinished run. Start a new one with: ./bench run")
+
+
+def find_run(name: str | None, fake: bool) -> Path:
     """A run by name or path, or the newest one."""
     root = results_root(fake)
     if name:
@@ -45,11 +61,9 @@ def find_run(name: str | None, fake: bool, not_smoke: bool = False) -> Path:
             if (candidate / "plan.json").exists():
                 return candidate.resolve()
         raise UserError(f"No run called '{name}'. List them with: ls {root.name}")
-    runs = [r for r in all_runs(fake) if not (not_smoke and r.name.endswith("_smoke"))]
+    runs = all_runs(fake)
     if runs:
         return runs[-1]
-    if not_smoke:
-        raise UserError("There is no run to resume. Start one with: ./bench run")
     raise UserError(f"No results in {root.name}/ yet. Start with: ./bench smoke")
 
 
@@ -145,8 +159,7 @@ class Campaign:
     # Bookkeeping
 
     def cell_status(self, cell: str) -> str:
-        path = self.run_dir / "cells" / cell / "cell.json"
-        return json.loads(path.read_text())["status"] if path.exists() else "missing"
+        return _cell_status(self.run_dir, cell)
 
     def pending(self, load: Load) -> list[str]:
         return [s for s in load.shapes if self.cell_status(load.cell_id(s)) != "ok"]
@@ -188,7 +201,6 @@ class Campaign:
             self.env["no_server_power"] = "server power was switched off with --no-server-power"
             self.save_environment()
             return
-        self.env.pop("no_server_power", None)
         path = self.run_dir / "node.csv"
         if self.fake:
             from .fake_engine import node_power_command
@@ -397,6 +409,7 @@ class Campaign:
         if interrupted:
             flag = " --fake" if self.fake else ""
             if self.plan.suites == ["smoke"]:
+                flag += "" if server_power else " --no-server-power"
                 print(f"Stopped. Start again with: ./bench smoke{flag}")
             else:
                 name = self.run_dir.name
@@ -515,10 +528,13 @@ def start(names: list[str], *, fake: bool, server_power: bool, resume: str | Non
     _warn_without_tmux()
     run_dir = None
     if resume is not None:
-        run_dir = find_run(resume or None, fake, not_smoke=True)
+        run_dir = find_run(resume, fake) if resume else _run_to_resume(fake)
         plan = Plan.from_dict(json.loads((run_dir / "plan.json").read_text()))
         names = plan.suites
         print(f"Resuming {run_dir.name}")
+        if "no_server_power" in json.loads((run_dir / "environment.json").read_text()):
+            server_power = False
+            print("Without server power, as before")
     if fake:
         from .fake_engine import PROTOCOL, FakeGpu
 
@@ -613,7 +629,8 @@ def smoke_verdict(run_dir: Path) -> int:
             print(f"       {row['cell']}: {row['warnings']}")
     path = run_dir.relative_to(ROOT)
     if all(good for good, _ in checks):
-        print(f"\nEverything works. Details: {path}/report.md\nNext: ./bench download")
+        print(f"\nEverything works. Details: {path}/report.md")
+        print("Next: tmux new -A -s bench    and in that window: ./bench download")
         return 0
     print(f"\nSomething needs a look. Details: {path}/report.md and {path}/logs/")
     print(f"To send it: ./bench pack {run_dir.name}{' --fake' if env['fake'] else ''}")

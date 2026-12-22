@@ -45,13 +45,20 @@ def verify(key: str) -> None:
     (folder / MARKER).write_text("".join(f"{found[name]}  {name}\n" for name in files))
 
 
-def _stop_now(signum, frame) -> None:
-    """The library would first finish the current file, which can take many minutes."""
-    print("\nStopped. Finished files are kept: run ./bench download again to continue.", flush=True)
-    os._exit(130)
+def _stop_at_once(again: str) -> None:
+    """On Ctrl-C the library would first finish the current file, which can take many minutes."""
+
+    def stop(signum, frame) -> None:
+        print(f"\nStopped. Finished files are kept. Continue with: {again}", flush=True)
+        os._exit(130)
+
+    signal.signal(signal.SIGINT, stop)
 
 
 def download(names: list[str]) -> int:
+    again = "./bench download"
+    if names != config.suite_names(None):
+        again += f" --suite {','.join(names)}"
     keys = config.checkpoints_for(names)
     todo = [key for key in keys if not is_complete(key)]
     for key in keys:
@@ -66,7 +73,7 @@ def download(names: list[str]) -> int:
     from huggingface_hub.utils import logging
 
     logging.set_verbosity_error()  # it would recommend a token, which is not needed
-    signal.signal(signal.SIGINT, _stop_now)
+    _stop_at_once(again)
     for key in todo:
         spec = config.models()["checkpoints"][key]
         size = config.checkpoint_bytes(key) / 1e9
@@ -85,7 +92,7 @@ def download(names: list[str]) -> int:
             reason = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
             raise UserError(
                 f"Download of {spec['repo']} stopped: {reason}\n"
-                "Run ./bench download again; finished files are kept."
+                f"Finished files are kept. Continue with: {again}"
             ) from exc
         print("        checking SHA-256", flush=True)
         verify(key)

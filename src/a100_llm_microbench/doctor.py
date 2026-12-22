@@ -204,5 +204,12 @@ def doctor(names: list[str]) -> int:
     if missing:
         size = sum(map(config.checkpoint_bytes, missing)) / 1e9
         print(f"\n{len(missing)} checkpoints ({size:.0f} GB) are not downloaded yet: ./bench download")
-    print("\nReady." if good else "\nFix the lines marked FAIL, then run ./bench doctor again.")
+    failed = {c.name for c in checks if c.status == "FAIL"}
+    if good:
+        print("\nReady.")
+    elif gpu is not None and failed <= {"server power"}:
+        print("\nReady, except for the server's power. Fix that line and run ./bench doctor again,")
+        print("or measure without it: add --no-server-power to ./bench smoke and ./bench run.")
+    else:
+        print("\nFix the lines marked FAIL, then run ./bench doctor again.")
     return 0 if good else 1
