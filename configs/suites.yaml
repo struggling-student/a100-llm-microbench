@@ -1,0 +1,49 @@
+# What is measured. Shapes are "input x output" tokens; every PxN shape needs a Px1 shape in the same suite.
+protocol:
+  warmup_min_requests: 1
+  warmup_min_seconds: 3
+  window_min_requests: 6
+  window_min_seconds: 30
+  idle_seconds: 60
+
+suites:
+  memory:
+    about: The model fits in GPU memory. CUDA graphs on, vLLM's normal fast path.
+    enforce_eager: false
+    idle_with_engine: {model: llama-3.1-8b, precision: bf16}
+    loads:
+      - {model: llama-3.2-1b, precisions: [fp32, bf16, int8]}
+      - {model: llama-3.1-8b, precisions: [fp32, bf16, int8]}
+    shapes: [128x1, 512x1, 1024x1, 2048x1, 8192x1, 32768x1,
+             128x128, 128x2048, 2048x128, 8192x128, 32768x128, 1024x1024, 8192x1024]
+
+  control:
+    about: The same 8B model with and without 5 GiB of its weights in host RAM. Eager mode.
+    enforce_eager: true
+    loads:
+      - {model: llama-3.1-8b, precisions: [int8], offload_gib: [0, 5]}
+    shapes: [128x1, 128x64, 2048x1, 2048x64]
+
+  overflow:
+    about: 72.7 GB of weights on a 40 GB GPU, 40 GiB of them in host RAM. Eager mode.
+    enforce_eager: true
+    protocol: {window_min_requests: 3}
+    loads:
+      - model: llama-3.1-70b
+        precisions: [int8]
+        offload_gib: [40]
+        # Used once if the default (UVA) offload completes no cell: 48 of 80 layers go to host RAM.
+        prefetch_fallback: {offload_group_size: 5, offload_num_in_group: 3, offload_prefetch_step: 1}
+    shapes: [128x1, 128x64, 2048x1, 2048x64]
+
+  smoke:
+    about: A short run on the 1B that uses every risky path.
+    enforce_eager: false
+    protocol: {window_min_seconds: 10, idle_seconds: 20}
+    loads:
+      - {model: llama-3.2-1b, precisions: [bf16, fp32, int8]}
+      - {model: llama-3.2-1b, precisions: [int8], offload_gib: [0.5], enforce_eager: true}
+    shapes: [128x1, 128x32]
+
+# "./bench run" without --suite, in this order.
+campaign: [memory, control, overflow]

@@ -1,0 +1,72 @@
+# Checkpoints and memory facts. Every checkpoint is pinned to a full commit; every weight file to its SHA-256.
+# Byte counts come from the safetensors headers of the pinned files.
+#   weight_bytes  all weights as loaded (the 1B shares one tensor between the embedding and the LM head)
+#   read_bytes    weights read once per decode step: layers, final norm and LM head, not the embedding table
+checkpoints:
+  llama-3.2-1b-base:
+    repo: unsloth/Llama-3.2-1B-Instruct # byte-identical to meta-llama/Llama-3.2-1B-Instruct @ 9213176726f5
+    revision: 5a8abab4a5d6f164389b1079fb721cfab8d7126c
+    files:
+      model.safetensors: [2471645608, 1ff795ff6a07e6a68085d206fb84417da2f083f68391c2843cd2b8ac6df8538f]
+  llama-3.2-1b-int8:
+    repo: RedHatAI/Llama-3.2-1B-Instruct-quantized.w8a8
+    revision: 9c406c48910469db92b4d14df533b242717c7061
+    files:
+      model.safetensors: [2024670536, cb63ec84f5b37b22601df876df8a0871c85214189988e9f568ffa4e4cd57c147]
+  llama-3.1-8b-base:
+    repo: NousResearch/Meta-Llama-3.1-8B-Instruct # byte-identical to meta-llama/Llama-3.1-8B-Instruct @ 0e9e39f249a1
+    revision: d10aef7999a2b5ba950ab3974312feeedbfe0b77
+    files:
+      model-00001-of-00004.safetensors: [4976698672, 2b1879f356aed350030bb40eb45ad362c89d9891096f79a3ab323d3ba5607668]
+      model-00002-of-00004.safetensors: [4999802720, 09d433f650646834a83c580877bd60c6d1f88f7755305c12576b5c7058f9af15]
+      model-00003-of-00004.safetensors: [4915916176, fc1cdddd6bfa91128d6e94ee73d0ce62bfcdb7af29e978ddcab30c66ae9ea7fa]
+      model-00004-of-00004.safetensors: [1168138808, 92ecfe1a2414458b4821ac8c13cf8cb70aed66b5eea8dc5ad9eeb4ff309d6d7b]
+  llama-3.1-8b-int8:
+    repo: RedHatAI/Meta-Llama-3.1-8B-Instruct-quantized.w8a8
+    revision: 024e24cbe4153670f747383ea3265d0fb197c727
+    files:
+      model-00001-of-00002.safetensors: [4999400864, 70db819e83774d100564fca2afda9ed17a193ee8fb9325b982c060b65135e56c]
+      model-00002-of-00002.safetensors: [4084612496, abac4ec0636eb9ab3359caff89a636a2090e0d954383f0b7fe0f60f617455f0e]
+  llama-3.1-70b-int8:
+    repo: RedHatAI/Meta-Llama-3.1-70B-Instruct-quantized.w8a8
+    revision: 17eefeb14e604293718630e3622875e255864d68
+    files:
+      model-00001-of-00015.safetensors: [4819900928, 11414693dd88807a2cc34159e92c2f98b0060ad12bbcb853341f740780dd2b5d]
+      model-00002-of-00015.safetensors: [4984010360, 2ffa38ea00dd7b9337441231c30a840201057dffee3ffb3df7031ecbb2a11c16]
+      model-00003-of-00015.safetensors: [4900112536, 5bf94685a5adf09a38035e54c2bfbaba872ebec426bb2aa02e76bf5a00f2b9a3]
+      model-00004-of-00015.safetensors: [4900104584, 1abde96cfe492fc47303c5d54f7af9d32dc0b80c0814b1934e58f5c280606938]
+      model-00005-of-00015.safetensors: [4900104584, 09db1268e643ac958c5d340e7629ea8d2664c22bc5b63f919130642214269d8a]
+      model-00006-of-00015.safetensors: [4984010448, 8e285e7ab13a54a0d3723cd3e39c7a0ad21f066c425e2123b6e23bfe3c29eca4]
+      model-00007-of-00015.safetensors: [4900112552, 45836d673a45a7b336ab9eecf17d6b50264e62d61d15d1161d6edf4152fc35db]
+      model-00008-of-00015.safetensors: [4900104584, eb7cb74df9582c752075c28e9de6147c4cff1967585cb2d90e392399af53aa3c]
+      model-00009-of-00015.safetensors: [4900104584, 6c8d6bc4fe62197d4b933910140420b9b457444d91daa1b609ca0c2dfca7910a]
+      model-00010-of-00015.safetensors: [4984010448, 29ca07e2a2084e98a3e7d05b361721ed4d4b71ebf07a5a565d37de69c3f14348]
+      model-00011-of-00015.safetensors: [4900112552, 996d4539fcd59d7bca288c2d64221ba6359b8275ba2d595511a10c105a5b812d]
+      model-00012-of-00015.safetensors: [4900104584, 1ee5cb9888eb4cfb7685184267e04c971766f79fc4cb5f974bfe70777f10f9fe]
+      model-00013-of-00015.safetensors: [4900104584, 2e495362d49634554dee2b498f7eca1dcd0c4bb7bf48d6145098f260e203042a]
+      model-00014-of-00015.safetensors: [4984010448, 2e202bcf3246adf2d3223fa964ff489774a4a36a5fb5df01e32393f0c4e89c94]
+      model-00015-of-00015.safetensors: [3813044096, 6774db5aae488ddcd66cff453787a1481198d4a4b85cce3fc12d9e5e8bf5f621]
+
+models:
+  llama-3.2-1b:
+    layers: 16
+    kv_heads: 8
+    head_dim: 64
+    precisions:
+      fp32: {checkpoint: llama-3.2-1b-base, dtype: float32, kv_dtype_bytes: 4, weight_bytes: 4943257600, read_bytes: 4943257600}
+      bf16: {checkpoint: llama-3.2-1b-base, dtype: bfloat16, kv_dtype_bytes: 2, weight_bytes: 2471628800, read_bytes: 2471628800}
+      int8: {checkpoint: llama-3.2-1b-int8, dtype: auto, kv_dtype_bytes: 2, weight_bytes: 1499303936, read_bytes: 1499303936}
+  llama-3.1-8b:
+    layers: 32
+    kv_heads: 8
+    head_dim: 128
+    precisions:
+      fp32: {checkpoint: llama-3.1-8b-base, dtype: float32, kv_dtype_bytes: 4, weight_bytes: 32121044992, read_bytes: 30019698688}
+      bf16: {checkpoint: llama-3.1-8b-base, dtype: bfloat16, kv_dtype_bytes: 2, weight_bytes: 16060522496, read_bytes: 15009849344}
+      int8: {checkpoint: llama-3.1-8b-int8, dtype: auto, kv_dtype_bytes: 2, weight_bytes: 9083953152, read_bytes: 8033280000}
+  llama-3.1-70b:
+    layers: 80
+    kv_heads: 8
+    head_dim: 128
+    precisions:
+      int8: {checkpoint: llama-3.1-70b-int8, dtype: auto, kv_dtype_bytes: 2, weight_bytes: 72669806592, read_bytes: 70568460288}
