@@ -42,7 +42,8 @@ cd a100-llm-microbench
 ```
 
 **2. Install** (*est.* 10 minutes). It ends with a check of the server. Success is the word `Ready.`
-Every line marked `FAIL` shows the command that fixes it. Then run `./bench doctor` to check again.
+Every line marked `FAIL` shows the command that fixes it. Then run `./bench doctor` to check again. If only the
+server's power cannot be read, you can go on without it: see [If something fails](#if-something-fails).
 
 ```bash
 ./setup.sh

@@ -630,7 +630,8 @@ def smoke_verdict(run_dir: Path) -> int:
     path = run_dir.relative_to(ROOT)
     if all(good for good, _ in checks):
         print(f"\nEverything works. Details: {path}/report.md")
-        print("Next: tmux new -A -s bench    and in that window: ./bench download")
+        print("Next, open a window that survives a lost connection:\n  tmux new -A -s bench")
+        print("and in it, get the other models:\n  ./bench download")
         return 0
     print(f"\nSomething needs a look. Details: {path}/report.md and {path}/logs/")
     print(f"To send it: ./bench pack {run_dir.name}{' --fake' if env['fake'] else ''}")
