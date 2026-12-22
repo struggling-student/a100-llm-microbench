@@ -1,0 +1,224 @@
+"""summary.csv from a small run written by hand, so every expected number can be checked on paper."""
+
+import csv
+import gzip
+import json
+
+import pytest
+
+from a100_llm_microbench import config, metrics, report
+from a100_llm_microbench.telemetry import GPU_COLUMNS
+
+LOAD = "smoke__llama-3.2-1b__bf16"
+
+
+def request(submit_s, ttft_s, gap_s, tokens, per_item=1):
+    """Tokens at a steady pace, in seconds from the start of the window."""
+    stamps = [submit_s + ttft_s + gap_s * i for i in range(1 + (tokens - 1) // per_item)]
+    return {
+        "submit_ns": round(submit_s * 1e9),
+        "token_ns": [round(t * 1e9) for t in stamps],
+        "tokens_per_item": [1] + [per_item] * (len(stamps) - 1),
+        "cached_tokens": 0,
+        "token_ids": list(range(tokens)),
+    }
+
+
+def write_cell(run, load, shape, start, requests, *, instance="a", gpu_watts=200, **changes):
+    size = config.Shape.parse(shape)
+    seconds = 10.0
+    name = load.cell_id(shape)
+    folder = run / "cells" / name
+    folder.mkdir(parents=True)
+    with gzip.open(folder / "requests.jsonl.gz", "wt") as out:
+        out.writelines(json.dumps(r) + "\n" for r in requests)
+    cell = {
+        "cell": name, "status": "ok", "fake": True, "suite": load.suite, "model": load.model,
+        "precision": load.precision, "input_tokens": size.input_tokens, "output_tokens": size.output_tokens,
+        "offload_gib": load.offload_gib, "load": load.id, "load_instance": instance,
+        "window": {"start_epoch": start, "end_epoch": start + seconds, "seconds": seconds,
+                   "requests": len(requests), "gpu_energy_mj": [0, gpu_watts * seconds * 1000],
+                   "pcie_tx_bytes": [0, 0], "pcie_rx_bytes": [0, 100e9]},
+        "outputs": {"distinct_outputs": 1, "distinct_tokens": 20, "first_tokens": [1, 2, 3]},
+        "kv_bytes_per_token": load.kv_bytes_per_token, "read_bytes": load.read_bytes,
+        "expected_weight_bytes": load.weight_bytes,
+        "engine": {"offload_backend": None, "attention_backend": "FLASH_ATTN", "enforce_eager": False,
+                   "offloaded_bytes": 0, "weight_bytes": load.weight_bytes, "kv_blocks": 10,
+                   "kv_block_tokens": 64, "max_num_batched_tokens": 8192},
+        "load_warnings": [], "unsupported_counters": {},
+    }  # fmt: skip
+    cell.update(changes)
+    config.write_json(folder / "cell.json", cell)
+
+
+@pytest.fixture
+def run(tmp_path):
+    """Server at 500 W, 400 W idle; GPU at 200 W, 50 W idle. Px1 cell at t=1000, PxN at t=1100."""
+    plan = config.build_plan(["smoke"])
+    plan.loads = [load for load in plan.loads if load.id == LOAD]
+    load = plan.loads[0]
+    config.write_json(tmp_path / "plan.json", {**plan.to_dict(), "fake": True})
+    env = {
+        "fake": True, "idle": {"empty": {"start_epoch": 900, "end_epoch": 960, "gpu_energy_mj": [0, 3e6]}},
+        "gpu": {"name": "x", "driver": "x", "power_limit_w": 250, "pcie_gen_max_system": 4,
+                "pcie_width_max": 16},
+        "cpu": {}, "numa": {"node": None, "reason": "test"}, "os": "x", "kernel": "x",
+        "versions": {"vllm": "x", "torch": "x"}, "git_commit": None, "git_modified": False, "events": [],
+    }  # fmt: skip
+    config.write_json(tmp_path / "environment.json", env)
+    rows = [f"{t},{400 if t < 990 else 500}" for t in range(890, 1200)]
+    (tmp_path / "node.csv").write_text("\n".join(["epoch,power_w", *rows]) + "\n")
+    # One request per second: the first token after 0.1 s, then 31 tokens 0.02 s apart.
+    write_cell(tmp_path, load, "128x1", 1000, [request(i, 0.1, 0, 1) for i in range(10)])
+    write_cell(tmp_path, load, "128x32", 1100, [request(2 * i, 0.1, 0.02, 32) for i in range(5)])
+    return tmp_path
+
+
+def rows_of(run):
+    rows, idle = metrics.compute(run)
+    return {r["cell"].rsplit("__", 1)[1]: r for r in rows}, idle
+
+
+def edit(path, change):
+    data = json.loads(path.read_text())
+    change(data)
+    path.write_text(json.dumps(data))
+
+
+def test_latency(run):
+    rows, _ = rows_of(run)
+    r = rows["128x32"]
+    assert r["ttft_s"] == pytest.approx(0.1)
+    assert r["prefill_tps"] == pytest.approx(1280)
+    assert r["decode_tps"] == pytest.approx(50)
+    assert r["itl_p50_s"] == r["itl_p99_s"] == pytest.approx(0.02)
+    assert r["e2e_s"] == pytest.approx(0.1 + 31 * 0.02)
+    assert r["busy_fraction"] == pytest.approx(5 * 0.72 / 10)
+    assert "fill only 36%" in r["warnings"]
+    assert rows["128x1"]["decode_tps"] is None
+    assert "one output token" in rows["128x1"]["null_reasons"]
+
+
+def test_energy(run):
+    rows, idle = rows_of(run)
+    one, many = rows["128x1"], rows["128x32"]
+    assert idle["empty"]["server"] == pytest.approx(400)
+    assert idle["empty"]["gpu"] == pytest.approx(50)
+    assert one["server_avg_power_w"] == pytest.approx(500)
+    assert one["host_power_w"] == pytest.approx(300)
+    assert one["server_energy_per_request_j"] == pytest.approx(500)  # 5000 J, 10 requests
+    assert one["server_energy_per_request_net_j"] == pytest.approx(100)  # minus 400 W for 1 s
+    assert one["gpu_j_per_prompt_token"] == pytest.approx(200 / 128)
+    assert many["server_energy_per_request_j"] == pytest.approx(1000)  # 5000 J, 5 requests
+    assert many["server_j_per_output_token"] == pytest.approx((1000 - 500) / 31)
+    assert many["server_j_per_output_token_net"] == pytest.approx((200 - 100) / 31)
+    assert many["gpu_j_per_output_token"] == pytest.approx((400 - 200) / 31)
+    assert many["gpu_j_per_output_token_net"] == pytest.approx((300 - 150) / 31)
+
+
+def test_nominal_bandwidth(run):
+    r = rows_of(run)[0]["128x32"]
+    load = config.Plan.from_dict(json.loads((run / "plan.json").read_text())).loads[0]
+    expected = (load.read_bytes + load.kv_bytes_per_token * (128 + 16)) * 50 / 1e9
+    assert r["hbm_read_gbps_nominal"] == pytest.approx(expected)
+    assert r["hbm_fraction_of_peak_nominal"] == pytest.approx(expected / 1555)
+    assert r["pcie_gbps_measured"] == pytest.approx(10)
+    assert r["pcie_source"] == "byte counter"
+    assert r["pcie_bytes_per_step_measured"] == pytest.approx(100e9 / (5 * 32))
+
+
+def test_missing_single_token_cell_gives_null_not_a_guess(run):
+    config.write_json(run / "cells" / f"{LOAD}__128x1" / "cell.json", {"status": "failed", "error": "boom"})
+    rows, _ = rows_of(run)
+    assert rows["128x1"]["status"] == "failed"
+    assert rows["128x32"]["gpu_j_per_output_token"] is None
+    assert "no usable Px1 cell" in rows["128x32"]["null_reasons"]
+
+
+def test_single_token_cell_from_another_process_is_flagged(run):
+    edit(run / "cells" / f"{LOAD}__128x1" / "cell.json", lambda c: c.update(load_instance="b"))
+    row = rows_of(run)[0]["128x32"]
+    assert row["gpu_j_per_output_token"] is not None
+    assert "another engine process" in row["warnings"]
+
+
+def test_unsupported_counters_are_null_never_zero(run):
+    def change(cell):
+        cell["window"].update(gpu_energy_mj=[None, None], pcie_rx_bytes=[None, None])
+        cell["unsupported_counters"] = {"energy counter": "Not Supported"}
+
+    edit(run / "cells" / f"{LOAD}__128x32" / "cell.json", change)
+    r = rows_of(run)[0]["128x32"]
+    for name in ("gpu_avg_power_w", "gpu_j_per_output_token", "host_power_w", "pcie_gbps_measured"):
+        assert r[name] is None
+        assert name in r["null_reasons"]
+    assert r["server_avg_power_w"] == pytest.approx(500)
+    assert "energy counter not supported" in r["warnings"]
+
+
+def test_power_gap_gives_null_with_the_reason(run):
+    kept = [x for x in (run / "node.csv").read_text().splitlines() if not x.startswith(("1104", "1105"))]
+    (run / "node.csv").write_text("\n".join(kept) + "\n")
+    rows, _ = rows_of(run)
+    assert rows["128x32"]["server_avg_power_w"] is None
+    assert "gap of 3.0 s" in rows["128x32"]["null_reasons"]
+    assert rows["128x1"]["server_avg_power_w"] == pytest.approx(500)
+
+
+def test_merged_items_drop_only_the_gaps_between_tokens(run):
+    path = run / "cells" / f"{LOAD}__128x32" / "requests.jsonl.gz"
+    with gzip.open(path, "wt") as out:
+        out.writelines(json.dumps(request(2 * i, 0.1, 0.04, 33, per_item=2)) + "\n" for i in range(5))
+    edit(path.with_name("cell.json"), lambda c: c.update(output_tokens=33))
+    r = metrics.cell_row(
+        json.loads(path.with_name("cell.json").read_text()),
+        [json.loads(x) for x in gzip.decompress(path.read_bytes()).splitlines()],
+        {"seconds": 10.0, "gpu": 2000, "server": 5000, "gpu_reason": None, "server_reason": None},
+        metrics.Series(run / "gpu.csv"),
+    )
+    assert r["merged_requests"] == 5
+    assert r["itl_p50_s"] is None
+    assert r["ttft_s"] == pytest.approx(0.1)
+    assert r["decode_tps"] == pytest.approx(50)
+
+
+def test_pcie_falls_back_when_the_counter_contradicts_the_samples(run):
+    lines = [",".join(GPU_COLUMNS)]
+    for i in range(20):
+        sample = dict.fromkeys(GPU_COLUMNS, "")
+        sample.update(epoch=1100 + i / 2, pcie_rx_kbps=20_000_000, throttle_reasons=4, power_w=200)
+        lines.append(",".join(str(v) for v in sample.values()))
+    (run / "gpu.csv").write_text("\n".join(lines) + "\n")
+    r = rows_of(run)[0]["128x32"]
+    assert r["pcie_gbps_measured"] == pytest.approx(20)
+    assert r["pcie_source"] == "sampled throughput"
+    assert "below the samples" in r["warnings"]
+    assert r["throttle"] == "power cap"
+
+
+def test_unsteady_cells_are_flagged(run):
+    path = run / "cells" / f"{LOAD}__128x32" / "requests.jsonl.gz"
+    with gzip.open(path, "wt") as out:
+        out.writelines(json.dumps(request(2 * i, 0.1 * (1 + i % 2), 0.02, 32)) + "\n" for i in range(5))
+    r = rows_of(run)[0]["128x32"]
+    assert r["cv_flag"] is True
+    assert "ttft_s varies" in r["warnings"]
+
+
+def test_summary_and_report(run):
+    report.rebuild(run)
+    with open(run / "summary.csv", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert list(rows[0]) == [*metrics.COLUMNS, "fake"]
+    assert all(r["fake"] == "True" for r in rows)
+    for r in rows:  # an empty metric always has its reason
+        for name in metrics.LATENCIES + metrics.ENERGIES:
+            assert r[name] or name in r["null_reasons"], name
+    text = (run / "report.md").read_text()
+    assert "FAKE RUN" in text
+    assert "nominal" in text
+
+
+def test_percentile_matches_numpy_definition():
+    assert metrics.percentile([1, 2, 3, 4], 0.5) == 2.5
+    assert metrics.percentile([4, 1, 3, 2], 0.99) == pytest.approx(3.97)
