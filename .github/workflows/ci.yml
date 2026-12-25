@@ -18,7 +18,7 @@ jobs:
       - run: uv sync --frozen --no-group engine --group dev
       - run: uv run --no-sync ruff check src tests
       - run: uv run --no-sync ruff format --check src tests
-      - run: docker run --rm -v "$PWD:/mnt:ro" koalaman/shellcheck:stable /mnt/setup.sh /mnt/bench /mnt/scripts/node_power.sh /mnt/tests/ubuntu/test.sh
+      - run: docker run --rm -v "$PWD:/mnt:ro" koalaman/shellcheck:stable /mnt/setup.sh /mnt/bench /mnt/scripts/node_power.sh /mnt/scripts/slurm.sh /mnt/tests/ubuntu/test.sh
       - run: uv run --no-sync pytest
 
   # The README on a clean Ubuntu 22.04 x86_64, with the real CUDA wheels but no GPU.

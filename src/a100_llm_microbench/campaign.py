@@ -24,7 +24,7 @@ from . import capacity, config, doctor, energy, metrics, report, telemetry
 from .config import ROOT, Load, Plan, Shape, UserError, write_json
 from .engine import ENVIRONMENT
 
-SILENCE_LIMIT_S = 3600  # no event from the engine process for this long means it hangs
+SILENCE_LIMIT_S = 3 * 3600  # no event for this long means the engine hangs; one 70B cell can take an hour
 MEMORY_SLACK_BYTES = 500 * 2**20
 
 
@@ -154,6 +154,7 @@ class Campaign:
         self.power: telemetry.NodePower | None = None
         self.began = time.monotonic()
         self.estimated_done = 0.0
+        self.estimated_before = 0.0  # the part of it that an earlier start of this run did
         self.position = 0
 
     # Bookkeeping
@@ -185,8 +186,8 @@ class Campaign:
         self.estimated_done += capacity.estimate_cell_s(load, Shape.parse(shape))
         elapsed = time.monotonic() - self.began
         left = self.estimated_total - self.estimated_done
-        if self.estimated_done > 300 and not self.fake:
-            left *= elapsed / self.estimated_done  # correct the arithmetic with what was seen so far
+        if not self.fake:
+            left = _corrected(left, self.estimated_done - self.estimated_before, elapsed)
         offload = f" offload {load.offload_gib:g}" if load.offload_gib else ""
         name = f"{load.suite} {load.model.removeprefix('llama-')} {load.precision}{offload} {shape}"
         clock = f"{_clock(elapsed)} elapsed, about {_clock(max(left, 0))} left"
@@ -283,9 +284,13 @@ class Campaign:
         """One engine process. Returns the finished shapes, the shape that failed, and the error."""
         self.wait_for_free_gpu()
         self.check_power()
+        node = self.node
+        if node is not None and not self.fake and not doctor.fits_on_node(node, load.offload_gib):
+            node = None
+            self.note(f"{load.id}: not bound, NUMA node {self.node} has too little free memory")
         job = {
             "load": load.to_dict(), "shapes": shapes, "prefetch": prefetch, "fake": self.fake,
-            "numa_node": self.node, "instance": uuid.uuid4().hex[:8], "run_dir": str(self.run_dir),
+            "numa_node": node, "instance": uuid.uuid4().hex[:8], "run_dir": str(self.run_dir),
             "model_path": str(config.checkpoint_dir(load.checkpoint).relative_to(ROOT)),
             "idle_with_engine": "engine" not in self.env["idle"],
         }  # fmt: skip
@@ -293,8 +298,8 @@ class Campaign:
         write_json(job_file, job)
         read_end, write_end = os.pipe()
         command = [sys.executable, "-m", "a100_llm_microbench.worker", str(job_file), str(write_end)]
-        if self.node is not None:
-            command = ["numactl", f"--cpunodebind={self.node}", f"--membind={self.node}", *command]
+        if node is not None:
+            command = ["numactl", f"--cpunodebind={node}", f"--membind={node}", *command]
         variables = {k: v for k, v in os.environ.items() if not k.startswith("VLLM_")} | ENVIRONMENT
         variables |= {"CUDA_DEVICE_ORDER": "PCI_BUS_ID", "CUDA_VISIBLE_DEVICES": str(self.gpu.index)}
         suffix = "__prefetch" if prefetch else ""
@@ -343,10 +348,11 @@ class Campaign:
         shapes = self.pending(load)
         skipped = len(load.shapes) - len(shapes)
         self.position += skipped
-        self.estimated_done += sum(
-            capacity.estimate_cell_s(load, Shape.parse(s)) for s in load.shapes if s not in shapes
-        )
+        before = sum(capacity.estimate_cell_s(load, Shape.parse(s)) for s in load.shapes if s not in shapes)
+        self.estimated_done += before
+        self.estimated_before += before
         if not shapes:
+            self.estimated_before += capacity.estimate_load_s(load)
             return
         prefetch, first = False, True
         while shapes:
@@ -451,6 +457,11 @@ def _clock(seconds: float) -> str:
     return f"{minutes // 60}h{minutes % 60:02d}"
 
 
+def _corrected(left: float, estimated: float, elapsed: float) -> float:
+    """Scale the arithmetic by what this start has seen: `estimated` seconds of work took `elapsed`."""
+    return left * elapsed / estimated if estimated > 300 else left
+
+
 def _estimate(plan: Plan) -> float:
     cells = sum(capacity.estimate_cell_s(load, Shape.parse(shape)) for load, shape in plan.cells)
     protocol = plan.loads[0].protocol
@@ -543,7 +554,7 @@ def start(names: list[str], *, fake: bool, server_power: bool, resume: str | Non
         node, reason = None, "fake run"
     else:
         gpu = _prepare(names, server_power)
-        node, reason = telemetry.gpu_numa_node(gpu.bus_id())
+        node, reason = doctor.numa_node(gpu)
 
     if run_dir is None:
         plan = config.build_plan(names, PROTOCOL if fake else None)
@@ -604,9 +615,10 @@ def smoke_verdict(run_dir: Path) -> int:
         shares = []
         for row in ok:
             cell = json.loads((run_dir / "cells" / row["cell"] / "cell.json").read_text())
-            shares.append((cell["engine"]["numa"] or {}).get("local_share"))
+            if cell["engine"]["numa"]:
+                shares.append(cell["engine"]["numa"]["local_share"])
         numa_good = bool(shares) and all(s is not None and s >= 0.9 for s in shares)
-        numa_text = f"memory on node {env['numa']['node']}"
+        numa_text = f"memory on node {env['numa']['node']}, in {len(shares)} of {len(ok)} cells"
     no_power = "no_server_power" in env
     per_token = [r for r in offloaded if r["pcie_bytes_per_output_token_measured"] is not None]
     matches = bool(per_token) and not any(metrics.TRAFFIC_MISMATCH in r["warnings"] for r in per_token)

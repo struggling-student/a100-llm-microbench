@@ -8,3 +8,4 @@ results/
 results-fake/
 *.tar.gz
 .DS_Store
+slurm-*.log

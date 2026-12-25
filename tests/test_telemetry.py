@@ -26,11 +26,25 @@ def test_numa_node(tmp_path):
     assert telemetry.gpu_numa_node("0000:01:00.0", tmp_path / "a")[0] is None
 
 
-def test_the_40_gb_card_is_chosen():
-    gib = 2**30
-    names = ["Quadro", "NVIDIA A100 80GB PCIe", "NVIDIA A100-PCIE-40GB"]
-    assert telemetry.choose_gpu(names, [8 * gib, 80 * gib, 40 * gib]) == 2
-    assert telemetry.choose_gpu(["Quadro"], [8 * gib]) == 0
+def test_the_gpu_of_the_job_is_chosen():
+    two = ["Quadro RTX 6000", "Quadro RTX 6000"]
+    assert telemetry.choose_gpu(two, "1") == 1
+    assert telemetry.choose_gpu(two, "0") == 0
+    assert telemetry.choose_gpu(["Tesla", *two]) == 1
+    assert telemetry.choose_gpu(two[:1], "1") == 0  # the job sees only its own GPU, with a new number
+
+
+def test_binding_stays_inside_the_allocation(tmp_path):
+    for i, cpus in enumerate(["0,8", "2,10", "1,9", "3-4,11"]):
+        folder = tmp_path / f"devices/system/node/node{i}"
+        folder.mkdir(parents=True)
+        (folder / "cpulist").write_text(cpus + "\n")
+        (folder / "distance").write_text(" ".join(["10" if i == j else "16" if i // 2 == j // 2 else "28"
+                                                   for j in range(4)]))  # fmt: skip
+    assert telemetry.node_in_allocation(1, tmp_path, {2, 0}) == 1
+    assert telemetry.node_in_allocation(1, tmp_path, {1, 0}) == 0  # same socket
+    assert telemetry.node_in_allocation(1, tmp_path, {4}) == 3
+    assert telemetry.node_in_allocation(1, tmp_path, set()) is None
 
 
 def test_node_memory(tmp_path):

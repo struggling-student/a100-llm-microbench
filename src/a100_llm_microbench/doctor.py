@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import platform
 import shutil
 import tempfile
@@ -58,10 +57,10 @@ def check_gpu(gpu) -> list[Check]:
         )  # fmt: skip
     total = gpu.memory_total_bytes()
     size = f"{gpu.name}, {total / capacity.GIB:.0f} GiB"
-    if "A100" not in gpu.name:
-        checks.append(Check("FAIL", "GPU", f"{size}: this benchmark is for the A100 40 GB", "nvidia-smi -L"))
+    if "RTX 6000" not in gpu.name:
+        checks.append(Check("FAIL", "GPU", f"{size}: this branch is for the RTX 6000", "nvidia-smi -L"))
     elif abs(total - capacity.GPU_BYTES) > 2 * capacity.GIB:
-        checks.append(Check("warn", "GPU", f"{size}: planned for 40 GiB, results will not be comparable"))
+        checks.append(Check("warn", "GPU", f"{size}: planned for 22.5 GiB (24 GB with ECC on)"))
     else:
         checks.append(Check("ok", "GPU", size))
     if gpu.mig_enabled():
@@ -84,10 +83,10 @@ def check_gpu(gpu) -> list[Check]:
     others = {i: gpu.processes(i) for i in range(gpu.count) if i != gpu.index}
     busy = " ".join(str(pid) for pids in others.values() for pid in pids)
     if busy:
-        detail = "another GPU is working, and its power would be counted as the server's"
-        checks.append(Check("FAIL", "other GPUs", detail, f"ps -fp {busy}   (then stop it)"))
+        # On main this fails, because the server's power is measured there. Here it is another user's job.
+        checks.append(Check("warn", "other GPUs", "another job is using one: timings can vary more"))
     elif others:
-        detail = f"{len(others)} more in this server: their idle power is part of the server's"
+        detail = f"{len(others)} more in this server: all idle"
         checks.append(Check("warn", "other GPUs", detail))
     info = gpu.info()
     link = f"up to gen {info['pcie_gen_max_system']} x{info['pcie_width_max']}, now x{info['pcie_width_now']}"
@@ -99,22 +98,42 @@ def check_gpu(gpu) -> list[Check]:
     return checks
 
 
+def numa_node(gpu) -> tuple[int | None, str]:
+    """The node to bind to, and why it is none or not the GPU's own."""
+    local, why = telemetry.gpu_numa_node(gpu.bus_id())
+    if local is None:
+        return None, why
+    node = telemetry.node_in_allocation(local)
+    if node is None:
+        return None, "this job has no CPU on any node"
+    return node, "" if node == local else f"the GPU is on node {local}, where this job has no CPU"
+
+
+def host_bytes_needed(offload_gib: float) -> float:
+    return offload_gib * capacity.GIB * PINNED_ROUNDING + HOST_OVERHEAD_BYTES
+
+
+def fits_on_node(node: int, offload_gib: float) -> bool:
+    """The nodes have 32 GB each, so a strict binding would kill a load that offloads more than that."""
+    memory = telemetry.node_memory(node)
+    return memory is None or memory["free"] + memory["cache"] >= host_bytes_needed(offload_gib)
+
+
 def check_numa(gpu, names: list[str]) -> list[Check]:
-    node, why = telemetry.gpu_numa_node(gpu.bus_id())
+    node, why = numa_node(gpu)
     if node is None:
         return [Check("warn", "NUMA", f"runs without binding: {why}")]
     if shutil.which("numactl") is None:
         return [Check("FAIL", "NUMA", "numactl is not installed", "sudo apt install numactl")]
-    checks = [Check("ok", "NUMA", f"the GPU is on node {node}")]
-    offload = max(load.offload_gib for load in config.build_plan(names).loads) * capacity.GIB
-    need = offload * PINNED_ROUNDING + HOST_OVERHEAD_BYTES
+    checks = [Check("warn" if why else "ok", "NUMA", f"binds to node {node}" + (f": {why}" if why else ""))]
+    need = host_bytes_needed(max(load.offload_gib for load in config.build_plan(names).loads))
     memory = telemetry.node_memory(node)
     if memory:
         available = memory["free"] + memory["cache"]
         detail = f"{available / 1e9:.0f} GB available on node {node}, {need / 1e9:.0f} needed"
         good = available >= need
-        fix = "" if good else f"numastat -m; ps aux --sort=-rss | head   (free memory on node {node})"
-        checks.append(Check("ok" if good else "FAIL", "RAM", detail, fix))
+        detail += "" if good else ": loads that do not fit run without binding"
+        checks.append(Check("ok" if good else "warn", "RAM", detail))
     return checks
 
 
@@ -164,7 +183,7 @@ def measure_refresh(seconds: float = 20) -> Check:
 
 def run_checks(names: list[str], gpu, server_power: bool = True) -> list[Check]:
     release = _os_release()
-    checks = [Check("ok" if "Ubuntu 22.04" in release else "warn", "system", release)]
+    checks = [Check("ok" if "Ubuntu" in release else "warn", "system", release)]
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         checks.append(Check("FAIL", "platform", f"{platform.system()} {platform.machine()}",
                             "use the Linux x86_64 server"))  # fmt: skip
@@ -194,22 +213,15 @@ def doctor(names: list[str]) -> int:
     except config.UserError as exc:
         good = show([Check("FAIL", "driver", str(exc), DRIVER_FIX)])
         show([Check("skip", "GPU, NUMA, RAM", "checked once the driver works")])
-    if shutil.which("sudo") or os.geteuid() == 0:
-        telemetry.ask_for_sudo()
-    checks = run_checks(names, gpu)
+    # Never sudo on the cluster: it has no root for us, and each try is reported to its administrators.
+    checks = run_checks(names, gpu, server_power=False)
     good = show(checks) and good
-    if checks[-1].status == "ok":
-        good = show([measure_refresh()]) and good
     missing = missing_checkpoints(names)
     if missing:
         size = sum(map(config.checkpoint_bytes, missing)) / 1e9
         print(f"\n{len(missing)} checkpoints ({size:.0f} GB) are not downloaded yet: ./bench download")
-    failed = {c.name for c in checks if c.status == "FAIL"}
     if good:
         print("\nReady.")
-    elif gpu is not None and failed <= {"server power"}:
-        print("\nReady, except for the server's power. Fix that line and run ./bench doctor again,")
-        print("or measure without it: add --no-server-power to ./bench smoke and ./bench run.")
     else:
         print("\nFix the lines marked FAIL, then run ./bench doctor again.")
     return 0 if good else 1

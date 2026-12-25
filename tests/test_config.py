@@ -14,11 +14,13 @@ VLLM_FIELDS = set((Path(__file__).parent / "vllm_0_34_0_engine_args.txt").read_t
 def test_campaign_matrix():
     plan = config.build_plan(config.suite_names(None))
     count = {s: sum(load.suite == s for load, _ in plan.cells) for s in ("memory", "control", "overflow")}
-    assert count == {"memory": 76, "control": 8, "overflow": 4}
+    assert count == {"memory": 63, "control": 8, "overflow": 4}
     assert [load.suite for load in plan.loads][-1] == "overflow"  # the riskiest comes last
-    assert [s["cell"] for s in plan.skipped] == [
-        "memory__llama-3.1-8b__fp32__32768x1",
-        "memory__llama-3.1-8b__fp32__32768x128",
+    skipped = [s["cell"] for s in plan.skipped]
+    assert sum("8b__fp32" in cell for cell in skipped) == 13  # 32 GB of weights, no shape fits
+    assert [cell for cell in skipped if "8b__fp32" not in cell] == [
+        "memory__llama-3.1-8b__fp16__32768x1",
+        "memory__llama-3.1-8b__fp16__32768x128",
     ]
 
 
@@ -46,14 +48,14 @@ def test_capacity_rule():
     gib = capacity.GIB
     assert capacity.why_too_big(5 * gib, 0, gib) is None
     assert capacity.why_too_big(70 * gib, 0, gib)
-    assert capacity.why_too_big(70 * gib, 40, gib) is None
+    assert capacity.why_too_big(70 * gib, 53, gib) is None
 
 
 def test_kv_bytes_per_token_by_hand():
     by_id = {load.id: load for load in config.build_plan(ALL).loads}
     # layers x (key + value) x heads x head size x bytes
-    assert by_id["memory__llama-3.2-1b__bf16"].kv_bytes_per_token == 16 * 2 * 8 * 64 * 2
-    assert by_id["memory__llama-3.1-8b__fp32"].kv_bytes_per_token == 32 * 2 * 8 * 128 * 4
+    assert by_id["memory__llama-3.2-1b__fp16"].kv_bytes_per_token == 16 * 2 * 8 * 64 * 2
+    assert by_id["memory__llama-3.1-8b__fp16"].kv_bytes_per_token == 32 * 2 * 8 * 128 * 2
 
 
 LOADS = [(x, False) for x in config.build_plan(ALL).loads]

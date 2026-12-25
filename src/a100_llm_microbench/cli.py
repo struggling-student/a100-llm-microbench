@@ -11,7 +11,7 @@ from .config import UserError
 
 def parser() -> argparse.ArgumentParser:
     top = argparse.ArgumentParser(
-        prog="./bench", description="vLLM micro-benchmark for one NVIDIA A100 40 GB"
+        prog="./bench", description="A100 micro-benchmark, adapted to test it on a Quadro RTX 6000"
     )
     commands = top.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
@@ -48,11 +48,11 @@ def dispatch(args: argparse.Namespace) -> int:
     if args.command == "plan":
         return campaign.show_plan(config.suite_names(args.suite))
     if args.command == "smoke":
-        power = not args.no_server_power
+        power = args.fake and not args.no_server_power  # the cluster has no ipmitool and no root
         return campaign.smoke_verdict(campaign.start(["smoke"], fake=args.fake, server_power=power))
     if args.command == "run":
         names = config.suite_names(args.suite)
-        power = not args.no_server_power
+        power = args.fake and not args.no_server_power
         done = campaign.start(names, fake=args.fake, server_power=power, resume=args.resume)
         return campaign.finish_run(done, args.fake)
     run_dir = campaign.find_run(args.run, args.fake)

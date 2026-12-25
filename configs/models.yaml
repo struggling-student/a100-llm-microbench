@@ -54,7 +54,7 @@ models:
     head_dim: 64
     precisions:
       fp32: {checkpoint: llama-3.2-1b-base, dtype: float32, kv_dtype_bytes: 4, weight_bytes: 4943257600, read_bytes: 4943257600}
-      bf16: {checkpoint: llama-3.2-1b-base, dtype: bfloat16, kv_dtype_bytes: 2, weight_bytes: 2471628800, read_bytes: 2471628800}
+      fp16: {checkpoint: llama-3.2-1b-base, dtype: float16, kv_dtype_bytes: 2, weight_bytes: 2471628800, read_bytes: 2471628800}
       int8: {checkpoint: llama-3.2-1b-int8, dtype: auto, kv_dtype_bytes: 2, weight_bytes: 1499303936, read_bytes: 1499303936}
   llama-3.1-8b:
     layers: 32
@@ -62,7 +62,7 @@ models:
     head_dim: 128
     precisions:
       fp32: {checkpoint: llama-3.1-8b-base, dtype: float32, kv_dtype_bytes: 4, weight_bytes: 32121044992, read_bytes: 30019698688}
-      bf16: {checkpoint: llama-3.1-8b-base, dtype: bfloat16, kv_dtype_bytes: 2, weight_bytes: 16060522496, read_bytes: 15009849344}
+      fp16: {checkpoint: llama-3.1-8b-base, dtype: float16, kv_dtype_bytes: 2, weight_bytes: 16060522496, read_bytes: 15009849344}
       int8: {checkpoint: llama-3.1-8b-int8, dtype: auto, kv_dtype_bytes: 2, weight_bytes: 9083953152, read_bytes: 8033280000}
   llama-3.1-70b:
     layers: 80

@@ -5,15 +5,15 @@ from __future__ import annotations
 import math
 
 GIB = 1024**3
-GPU_BYTES = 40 * GIB
+GPU_BYTES = int(22.5 * GIB)  # Quadro RTX 6000: 24 GB, of which ECC keeps 1.5 GiB
 USABLE_FRACTION = 0.92  # vLLM's own default share of the GPU
 WORKSPACE_BYTES = 2_500_000_000  # activations of an 8192-token FP32 prefill, CUDA context, fragmentation
-HBM_PEAK_GBPS = 1555  # A100 40 GB data sheet
+HBM_PEAK_GBPS = 624  # GDDR6, 384 bit at the 13 Gbit/s this card reports (6501 MHz)
 
 # Only for the printed time estimate. Arithmetic, not measurements.
 _HBM_EFFICIENCY = 0.5
-_PCIE_BYTES_PER_S = 25e9
-_FLOPS = 1.0e14
+_PCIE_BYTES_PER_S = 12e9  # gen 3 x16
+_FLOPS = 1.0e13
 _STEP_OVERHEAD_S = 0.002
 _LOAD_FIXED_S = 75
 _LOAD_BYTES_PER_S = 1.5e9
@@ -38,7 +38,7 @@ def why_too_big(weight_bytes: int, offload_gib: float, kv_bytes: int) -> str | N
 
 def estimate_request_s(load, shape) -> float:
     offloaded = min(load.offload_gib * GIB, load.weight_bytes)
-    bytes_per_param = {"fp32": 4, "bf16": 2, "int8": 1}[load.precision]
+    bytes_per_param = {"fp32": 4, "fp16": 2, "int8": 1}[load.precision]
     transfer = offloaded / _PCIE_BYTES_PER_S
     prefill = 2 * load.read_bytes / bytes_per_param * shape.input_tokens / _FLOPS
     passes = math.ceil(shape.input_tokens / 8192)

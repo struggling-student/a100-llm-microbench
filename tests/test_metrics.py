@@ -9,7 +9,7 @@ import pytest
 from a100_llm_microbench import config, metrics, report
 from a100_llm_microbench.telemetry import GPU_COLUMNS
 
-LOAD = "smoke__llama-3.2-1b__bf16"
+LOAD = "smoke__llama-3.2-1b__fp16"
 
 
 def request(submit_s, ttft_s, gap_s, tokens, per_item=1):
@@ -122,7 +122,7 @@ def test_nominal_bandwidth(run):
     load = config.Plan.from_dict(json.loads((run / "plan.json").read_text())).loads[0]
     expected = (load.read_bytes + load.kv_bytes_per_token * (128 + 16)) * 50 / 1e9
     assert r["hbm_read_gbps_nominal"] == pytest.approx(expected)
-    assert r["hbm_fraction_of_peak_nominal"] == pytest.approx(expected / 1555)
+    assert r["hbm_fraction_of_peak_nominal"] == pytest.approx(expected / 624)
     assert r["pcie_gbps_measured"] == pytest.approx(10)
     assert r["pcie_source"] == "byte counter"
     assert r["pcie_bytes_per_step_measured"] == pytest.approx(100e9 / (5 * 32))

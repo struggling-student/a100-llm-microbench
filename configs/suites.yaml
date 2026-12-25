@@ -2,19 +2,20 @@
 protocol:
   warmup_min_requests: 1
   warmup_min_seconds: 3
-  window_min_requests: 6
-  window_min_seconds: 30
-  settle_seconds: 30 # before the idle measurement, for a server that was just busy
-  idle_seconds: 60
+  # Shorter than on main (6, 30, 30, 60): this branch tests that every cell runs, inside 30-minute Slurm jobs.
+  window_min_requests: 2
+  window_min_seconds: 10
+  settle_seconds: 10 # before the idle measurement, for a server that was just busy
+  idle_seconds: 20
 
 suites:
   memory:
     about: The model fits in GPU memory. CUDA graphs on, vLLM's normal fast path.
     enforce_eager: false
-    idle_with_engine: {model: llama-3.1-8b, precision: bf16}
+    idle_with_engine: {model: llama-3.1-8b, precision: fp16}
     loads:
-      - {model: llama-3.2-1b, precisions: [fp32, bf16, int8]}
-      - {model: llama-3.1-8b, precisions: [fp32, bf16, int8]}
+      - {model: llama-3.2-1b, precisions: [fp32, fp16, int8]}
+      - {model: llama-3.1-8b, precisions: [fp32, fp16, int8]}
     shapes: [128x1, 512x1, 1024x1, 2048x1, 8192x1, 32768x1,
              128x128, 128x2048, 2048x128, 8192x128, 32768x128, 1024x1024, 8192x1024]
 
@@ -26,23 +27,23 @@ suites:
     shapes: [128x1, 128x64, 2048x1, 2048x64]
 
   overflow:
-    about: 72.7 GB of weights on a 40 GB GPU, 40 GiB of them in host RAM. Eager mode.
+    about: 72.7 GB of weights on a 24 GB GPU, 52 GiB of them in host RAM. Eager mode.
     enforce_eager: true
-    protocol: {window_min_requests: 3}
+    protocol: {window_min_requests: 1} # a request takes minutes here
     loads:
       - model: llama-3.1-70b
         precisions: [int8]
-        offload_gib: [40]
-        # Used once if the default (UVA) offload completes no cell: 48 of 80 layers go to host RAM.
-        prefetch_fallback: {offload_group_size: 5, offload_num_in_group: 3, offload_prefetch_step: 1}
-    shapes: [128x1, 128x64, 2048x1, 2048x64]
+        offload_gib: [52]
+        # Used once if the default (UVA) offload completes no cell: 64 of 80 layers go to host RAM.
+        prefetch_fallback: {offload_group_size: 5, offload_num_in_group: 4, offload_prefetch_step: 1}
+    shapes: [128x1, 128x8, 2048x1, 2048x8] # 64 output tokens would take 5 minutes per request here
 
   smoke:
     about: A short run on the 1B that uses every risky path.
     enforce_eager: false
     protocol: {window_min_seconds: 10, settle_seconds: 10, idle_seconds: 20}
     loads:
-      - {model: llama-3.2-1b, precisions: [bf16, fp32, int8]}
+      - {model: llama-3.2-1b, precisions: [fp16, fp32, int8]}
       - {model: llama-3.2-1b, precisions: [int8], offload_gib: [0.5], enforce_eager: true}
     shapes: [128x1, 128x32]
 

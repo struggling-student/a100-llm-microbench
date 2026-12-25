@@ -105,11 +105,11 @@ def test_smoke(bench):
 
 
 def test_a_load_that_fails_does_not_stop_the_others(bench):
-    code, _, _, rows = bench.campaign("smoke", faults="load-fail=__bf16")
+    code, _, _, rows = bench.campaign("smoke", faults="load-fail=__fp16")
     assert code == 1
     failed = {c for c, r in rows.items() if r["status"] == "failed"}
-    assert failed == {"smoke__llama-3.2-1b__bf16__128x1", "smoke__llama-3.2-1b__bf16__128x32"}
-    assert "fake load failure" in rows["smoke__llama-3.2-1b__bf16__128x1"]["warnings"]
+    assert failed == {"smoke__llama-3.2-1b__fp16__128x1", "smoke__llama-3.2-1b__fp16__128x32"}
+    assert "fake load failure" in rows["smoke__llama-3.2-1b__fp16__128x1"]["warnings"]
 
 
 def test_an_engine_that_dies_loses_one_cell(bench):
@@ -229,6 +229,22 @@ def test_resume_without_a_name_finds_the_unfinished_run(tmp_path, monkeypatch):
         campaign._run_to_resume(True)
 
 
+def test_time_left_after_a_resume_ignores_the_finished_cells(tmp_path, monkeypatch, capsys):
+    plan = config.build_plan(["memory"])
+    env = {"numa": {"node": None}, "events": []}
+    run = campaign.Campaign(tmp_path, plan, None, False, env)
+    run.total, run.estimated_total = len(plan.cells), campaign._estimate(plan)
+    first, second = plan.loads[:2]
+    monkeypatch.setattr(run, "pending", lambda load: [])
+    run.estimated_done += campaign.capacity.estimate_load_s(first)
+    run.run_load(first, tmp_path)  # everything in it was finished before
+    assert run.estimated_done == run.estimated_before > 300
+    run.progress(second, second.shapes[0], "")
+    left = campaign._clock(run.estimated_total - run.estimated_done)
+    assert f"about {left} left" in capsys.readouterr().out  # not scaled down to almost nothing
+    assert campaign._corrected(1000, 400, 800) == 2000
+
+
 def test_nothing_survives_a_killed_campaign(bench):
     process, _, children = start_and_wait_for_cells(bench, 1)
     process.kill()
@@ -238,7 +254,7 @@ def test_nothing_survives_a_killed_campaign(bench):
 
 def test_plan_and_errors_are_plain(bench):
     code, text = bench.run("plan")
-    assert code == 0 and "Total: 88 cells, 2 skipped" in text and "estimate" in text
+    assert code == 0 and "Total: 75 cells, 15 skipped" in text and "estimate" in text
     for args in (["run", "--suite", "nope"], ["report", "no-such-run"], ["doctor"]):
         code, text = bench.run(*args)
         assert code == 1 and "Traceback" not in text, text

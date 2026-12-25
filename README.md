@@ -1,5 +1,9 @@
 ![a100-llm-microbench](assets/banner.svg)
 
+> **This branch (`quadro-rtx-6000`) is a rehearsal.** It runs the benchmark on a Quadro RTX 6000 24 GB of the Sapienza
+> Slurm cluster, to find what breaks before the A100 run. Its numbers are not results. The A100 version is on `main`;
+> the rest of this README describes that one. See [docs/quadro-rtx-6000.md](docs/quadro-rtx-6000.md).
+
 Measures the speed, memory traffic and energy of Llama models on one NVIDIA A100 40 GB with vLLM, one request at a time.
 
 ![Python 3.12](https://img.shields.io/badge/Python-3.12-14202b?style=flat)

@@ -27,10 +27,15 @@ THROTTLE_BITS = {
 }  # fmt: skip
 
 
-def choose_gpu(names: list[str], total_bytes: list[int]) -> int:
-    """The A100 closest to 40 GiB, or GPU 0 if there is no A100."""
-    found = [i for i, name in enumerate(names) if "A100" in name]
-    return min(found, key=lambda i: abs(total_bytes[i] - 40 * 2**30), default=0)
+def choose_gpu(names: list[str], visible: str | None = None) -> int:
+    """The GPU that Slurm gave to this job, else the first RTX 6000, else GPU 0.
+
+    Some nodes show all their GPUs to every job, so taking the first one could disturb someone else's.
+    """
+    first = (visible or "").split(",")[0]
+    if first.isdigit() and int(first) < len(names):
+        return int(first)
+    return next((i for i, name in enumerate(names) if "RTX 6000" in name), 0)
 
 
 class Gpu:
@@ -50,8 +55,7 @@ class Gpu:
             raise UserError("No NVIDIA GPU found. Check with: nvidia-smi")
         names = [self._text(nv.nvmlDeviceGetName(nv.nvmlDeviceGetHandleByIndex(i))) for i in range(count)]
         self.count = count
-        sizes = [nv.nvmlDeviceGetMemoryInfo(nv.nvmlDeviceGetHandleByIndex(i)).total for i in range(count)]
-        self.index = choose_gpu(names, sizes)
+        self.index = choose_gpu(names, os.environ.get("CUDA_VISIBLE_DEVICES"))
         self.name = names[self.index]
         self.handle = nv.nvmlDeviceGetHandleByIndex(self.index)
 
@@ -323,6 +327,22 @@ def gpu_numa_node(bus_id: str, sysfs: Path = Path("/sys")) -> tuple[int | None, 
     if node < 0:
         return None, "the firmware does not report the GPU's NUMA node"
     return node, ""
+
+
+def node_in_allocation(node: int, sysfs: Path = Path("/sys"), cpus: set[int] | None = None) -> int | None:
+    """`node` if this job may use its CPUs, else the closest node where it may, else None.
+
+    Slurm hands out CPUs without looking at the GPU. numactl could still move the engine to the GPU's node,
+    but those CPUs belong to other users.
+    """
+    cpus = os.sched_getaffinity(0) if cpus is None else cpus
+    ours = []
+    for folder in (sysfs / "devices/system/node").glob("node[0-9]*"):
+        ranges = (x.split("-") for x in (folder / "cpulist").read_text().strip().split(",") if x)
+        if any(cpus.intersection(range(int(r[0]), int(r[-1]) + 1)) for r in ranges):
+            ours.append(int(folder.name.removeprefix("node")))
+    distances = (sysfs / f"devices/system/node/node{node}/distance").read_text().split()
+    return min(ours, key=lambda n: (int(distances[n]), n), default=None)
 
 
 def node_memory(node: int, sysfs: Path = Path("/sys")) -> dict | None:

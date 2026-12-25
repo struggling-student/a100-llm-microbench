@@ -15,12 +15,12 @@ HOW_TO_READ = """\
 - **Energy** covers the whole window, small pauses between requests included. *Net* is after subtracting idle
   power (measured with no engine loaded). Decode energy per token is the PxN request minus the Px1 request,
   over N - 1.
-- **FP32 runs a different attention kernel.** FlashAttention only supports 16-bit types, so part of any
-  difference between FP32 and BF16 comes from the kernel, not from the size of the weights. The kernels used
-  are listed under *Power*.
+- **This is a test of the benchmark, not a result.** Short windows, a shared node, and a GPU without BF16.
+- **Every precision runs the Triton attention kernel.** FlashAttention needs a newer GPU. On the A100 the
+  16-bit models use it, so that kernel is not tested here.
 - **Eager mode.** `control`, `overflow` and offloaded `smoke` cells run without CUDA graphs. Compare them with
   each other, not with `memory`.
-- **INT8 here is per-channel W8A8** (LM head and embedding in BF16). TinyLlama.c uses Q8_0, with one scale per
+- **INT8 here is per-channel W8A8** (LM head and embedding in FP16). TinyLlama.c uses Q8_0, with one scale per
   32 weights. Both are 8-bit, but they are not the same format.
 - **Nominal** values are derived from tensor sizes and the measured speed. They are not measured.
 - An empty value has its reason in the `null_reasons` column of `summary.csv`."""
@@ -85,7 +85,7 @@ def _offload_section(rows: list[dict]) -> str:
 def markdown(run_dir: Path, rows: list[dict], idle: dict) -> str:
     env = json.loads((run_dir / "environment.json").read_text())
     ok = [r for r in rows if r["status"] == "ok"]
-    out = [f"# A100 LLM micro-benchmark: {run_dir.name}\n"]
+    out = [f"# Quadro RTX 6000 test run: {run_dir.name}\n"]
     if env["fake"]:
         out.append("> **FAKE RUN.** Made without a GPU to test the pipeline. These numbers mean nothing.\n")
     out.append(f"{len(ok)} of {len(rows)} cells measured.\n")
@@ -113,7 +113,7 @@ def markdown(run_dir: Path, rows: list[dict], idle: dict) -> str:
         out += ["Net of idle power:\n", _pivot(pivoted, pair("j_per_output_token_net"), decode)]
         out += ["## Energy per prompt token (J, GPU / whole server)\n",
                 _pivot(pivoted, pair("j_per_prompt_token"), lambda r: not decode(r))]  # fmt: skip
-        out += ["## Memory bandwidth in decode (GB/s nominal, share of the 1555 GB/s peak)\n",
+        out += ["## Memory bandwidth in decode (GB/s nominal, share of the 624 GB/s peak)\n",
                 _pivot(pivoted, lambda r: f"{_n(r['hbm_read_gbps_nominal'], 0)} "
                        f"({_n(r['hbm_fraction_of_peak_nominal'], 0, 100)}%)", decode)]  # fmt: skip
 
@@ -128,7 +128,7 @@ def markdown(run_dir: Path, rows: list[dict], idle: dict) -> str:
     out.append("## Power\n")
     body = [
         [name, _n(idle[key]["gpu"], 0), _n(idle[key]["server"], 0)]
-        for key, name in (("empty", "idle, no engine"), ("engine", "idle, 8B BF16 loaded"))
+        for key, name in (("empty", "idle, no engine"), ("engine", "idle, 8B FP16 loaded"))
         if idle[key]["gpu"] is not None or idle[key]["server"] is not None
     ]
     for suite in dict.fromkeys(r["suite"] for r in ok):
