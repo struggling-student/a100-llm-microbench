@@ -32,7 +32,7 @@ No Hugging Face account is needed. The driver, clocks and power limits are never
 
 ## Run it
 
-Times marked *est.* are estimates; nobody has measured them yet.
+Times marked *est.* are estimates; nobody has measured them on an A100 yet.
 
 **1. Get the code.**
 
@@ -70,7 +70,7 @@ says `All checkpoints are in models/`. If it stops, run it again: finished files
 ./bench download
 ```
 
-**6. In the same window, run everything** (*est.* 2 hours). Type your `sudo` password when asked, once, at the start.
+**6. In the same window, run everything** (*est.* 3 hours). Type your `sudo` password when asked, once, at the start.
 Do not use the server for anything else meanwhile. Each finished measurement prints one line; a model that fails is
 recorded and the run goes on. Success is a last line that starts with `Next: ./bench pack`.
 
@@ -100,7 +100,9 @@ The raw data (every token's time, every power sample) is next to them. `./bench 
 | --- | --- |
 | Driver too old, or it does not answer | `sudo apt install nvidia-driver-580-server`, then reboot |
 | GPU in use | `nvidia-smi` shows the process; stop it |
+| Wrong GPU on a server with several | `export CUDA_VISIBLE_DEVICES=N` with its number in `nvidia-smi`; Slurm sets this itself |
 | Server power not readable | `sudo modprobe -a ipmi_si ipmi_devintf`; or add `--no-server-power` to `smoke` and `run` |
+| Nothing new for a long time on the 70B | nothing: loading takes *est.* 10 minutes and one measurement up to an hour, both without a message |
 | Out of memory | nothing, the run continues; the report lists what was not measured |
 | Run interrupted | go back into `tmux`, then `./bench run --resume`: finished measurements are kept |
 | Not enough disk | clone the repository again on a larger disk; the models are stored inside it |

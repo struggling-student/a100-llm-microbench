@@ -2,6 +2,11 @@
 
 Built without a GPU. The installation, the commands, the failures and `--resume` were tested on Ubuntu 22.04 with a
 fake engine. The real vLLM 0.34.0 accepted every setting, and measured the real 1B in FP32 on a CPU. The points below could only be tested on the real server.
+
+In December 2026 the branch `quadro-rtx-6000` ran every suite on a 24 GB Quadro RTX 6000. Weights in host RAM (point 1,
+and the 70B of point 7), `--resume` and the archive worked there. That card has no BF16, no FlashAttention and no 64-bit
+PCIe counter, and its server's power could not be read, so all points stay open for the A100.
+
 Points 1 to 6 are answered by `./setup.sh` and `./bench smoke`, before the long run.
 
 | # | Not yet verified | Command | Good result | If not |
@@ -17,7 +22,8 @@ Points 1 to 6 are answered by `./setup.sh` and `./bench smoke`, before the long 
 | 9 | Real PCIe speed under load | column `pcie_gen`, `pcie_width` of `control` | 4 and 16 | Lower values are real; they explain a slow 70B. |
 | 10 | The GPU is not slowed by heat or power | column `throttle` | empty, or `power cap` | `thermal`: check the cooling and repeat. |
 
-Also unverified: every time in the README and in `./bench plan`. They are arithmetic, not measurements.
+Also unverified: every time in the README and in `./bench plan`. They are arithmetic, not measurements on an A100. For
+weights in host RAM the arithmetic uses the speed seen on the Quadro, doubled for PCIe gen 4.
 
 Three quick checks of plausibility on the finished run:
 
