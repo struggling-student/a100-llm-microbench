@@ -29,8 +29,18 @@ def test_numa_node(tmp_path):
 def test_the_40_gb_card_is_chosen():
     gib = 2**30
     names = ["Quadro", "NVIDIA A100 80GB PCIe", "NVIDIA A100-PCIE-40GB"]
-    assert telemetry.choose_gpu(names, [8 * gib, 80 * gib, 40 * gib]) == 2
-    assert telemetry.choose_gpu(["Quadro"], [8 * gib]) == 0
+    assert telemetry.choose_gpu(names, [8 * gib, 80 * gib, 40 * gib], [0, 1, 2]) == 2
+    assert telemetry.choose_gpu(["Quadro"], [8 * gib], [0]) == 0
+
+
+def test_only_the_gpu_of_the_job_is_used():
+    uuids = ["GPU-aaaa-1", "GPU-bbbb-2", "GPU-cccc-3"]
+    assert telemetry.visible_gpus(None, uuids) == telemetry.visible_gpus("", uuids) == [0, 1, 2]
+    assert telemetry.visible_gpus("2", uuids) == [2]
+    assert telemetry.visible_gpus("GPU-bbbb", uuids) == [1]
+    assert telemetry.visible_gpus("3", uuids[:1]) == [0]  # NVML sees only the job's GPU, renumbered
+    names, sizes = ["NVIDIA A100-SXM4-40GB"] * 3, [40 * 2**30] * 3
+    assert telemetry.choose_gpu(names, sizes, telemetry.visible_gpus("2", uuids)) == 2
 
 
 def test_node_memory(tmp_path):

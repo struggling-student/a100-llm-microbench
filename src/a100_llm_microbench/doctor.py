@@ -44,7 +44,7 @@ def missing_checkpoints(names: list[str]) -> list[str]:
     return [key for key in config.checkpoints_for(names) if not is_complete(key)]
 
 
-def check_gpu(gpu) -> list[Check]:
+def check_gpu(gpu, server_power: bool = True) -> list[Check]:
     checks = []
     driver = gpu.driver_version()
     if int(driver.split(".")[0]) >= DRIVER_MIN:
@@ -83,7 +83,9 @@ def check_gpu(gpu) -> list[Check]:
         checks.append(Check("ok", "GPU free", "no other process"))
     others = {i: gpu.processes(i) for i in range(gpu.count) if i != gpu.index}
     busy = " ".join(str(pid) for pids in others.values() for pid in pids)
-    if busy:
+    if busy and not server_power:
+        checks.append(Check("warn", "other GPUs", "another GPU is working: timings can vary more"))
+    elif busy:
         detail = "another GPU is working, and its power would be counted as the server's"
         checks.append(Check("FAIL", "other GPUs", detail, f"ps -fp {busy}   (then stop it)"))
     elif others:
@@ -171,7 +173,7 @@ def run_checks(names: list[str], gpu, server_power: bool = True) -> list[Check]:
     if shutil.which("tmux") is None:
         checks.append(Check("warn", "tmux", "not installed; the run ends if your connection drops"))
     if gpu is not None:
-        checks += check_gpu(gpu)
+        checks += check_gpu(gpu, server_power)
         checks += check_numa(gpu, names)
     checks.append(check_disk(names))
     if server_power:
@@ -207,7 +209,7 @@ def doctor(names: list[str]) -> int:
     failed = {c.name for c in checks if c.status == "FAIL"}
     if good:
         print("\nReady.")
-    elif gpu is not None and failed <= {"server power"}:
+    elif gpu is not None and failed <= {"server power", "other GPUs"}:
         print("\nReady, except for the server's power. Fix that line and run ./bench doctor again,")
         print("or measure without it: add --no-server-power to ./bench smoke and ./bench run.")
     else:

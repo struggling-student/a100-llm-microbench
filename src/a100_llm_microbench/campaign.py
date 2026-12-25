@@ -24,7 +24,7 @@ from . import capacity, config, doctor, energy, metrics, report, telemetry
 from .config import ROOT, Load, Plan, Shape, UserError, write_json
 from .engine import ENVIRONMENT
 
-SILENCE_LIMIT_S = 3600  # no event from the engine process for this long means it hangs
+SILENCE_LIMIT_S = 3 * 3600  # no event for this long means the engine hangs; one 70B cell can take an hour
 MEMORY_SLACK_BYTES = 500 * 2**20
 
 
@@ -154,6 +154,7 @@ class Campaign:
         self.power: telemetry.NodePower | None = None
         self.began = time.monotonic()
         self.estimated_done = 0.0
+        self.estimated_before = 0.0  # the part of it that an earlier start of this run did
         self.position = 0
 
     # Bookkeeping
@@ -185,8 +186,8 @@ class Campaign:
         self.estimated_done += capacity.estimate_cell_s(load, Shape.parse(shape))
         elapsed = time.monotonic() - self.began
         left = self.estimated_total - self.estimated_done
-        if self.estimated_done > 300 and not self.fake:
-            left *= elapsed / self.estimated_done  # correct the arithmetic with what was seen so far
+        if not self.fake:
+            left = _corrected(left, self.estimated_done - self.estimated_before, elapsed)
         offload = f" offload {load.offload_gib:g}" if load.offload_gib else ""
         name = f"{load.suite} {load.model.removeprefix('llama-')} {load.precision}{offload} {shape}"
         clock = f"{_clock(elapsed)} elapsed, about {_clock(max(left, 0))} left"
@@ -343,10 +344,11 @@ class Campaign:
         shapes = self.pending(load)
         skipped = len(load.shapes) - len(shapes)
         self.position += skipped
-        self.estimated_done += sum(
-            capacity.estimate_cell_s(load, Shape.parse(s)) for s in load.shapes if s not in shapes
-        )
+        before = sum(capacity.estimate_cell_s(load, Shape.parse(s)) for s in load.shapes if s not in shapes)
+        self.estimated_done += before
+        self.estimated_before += before
         if not shapes:
+            self.estimated_before += capacity.estimate_load_s(load)
             return
         prefetch, first = False, True
         while shapes:
@@ -449,6 +451,11 @@ def _numbers(event: dict) -> str:
 def _clock(seconds: float) -> str:
     minutes = round(seconds / 60)
     return f"{minutes // 60}h{minutes % 60:02d}"
+
+
+def _corrected(left: float, estimated: float, elapsed: float) -> float:
+    """Scale the arithmetic by what this start has seen: `estimated` seconds of work took `elapsed`."""
+    return left * elapsed / estimated if estimated > 300 else left
 
 
 def _estimate(plan: Plan) -> float:

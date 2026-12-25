@@ -27,10 +27,24 @@ THROTTLE_BITS = {
 }  # fmt: skip
 
 
-def choose_gpu(names: list[str], total_bytes: list[int]) -> int:
-    """The A100 closest to 40 GiB, or GPU 0 if there is no A100."""
-    found = [i for i, name in enumerate(names) if "A100" in name]
-    return min(found, key=lambda i: abs(total_bytes[i] - 40 * 2**30), default=0)
+def visible_gpus(visible: str | None, uuids: list[str]) -> list[int]:
+    """The GPUs named in CUDA_VISIBLE_DEVICES, by number or UUID, or all of them if it names none.
+
+    Slurm sets it to the GPU of the job. NVML ignores it and can list the GPUs of other users too.
+    """
+    found: list[int] = []
+    for item in filter(None, (visible or "").replace(" ", "").split(",")):
+        if item.isdigit():
+            found += [int(item)] if int(item) < len(uuids) else []
+        else:
+            found += [i for i, uuid in enumerate(uuids) if uuid.startswith(item)]
+    return found or list(range(len(uuids)))
+
+
+def choose_gpu(names: list[str], total_bytes: list[int], allowed: list[int]) -> int:
+    """Of the allowed GPUs, the A100 closest to 40 GiB, or the first one if none is an A100."""
+    found = [i for i in allowed if "A100" in names[i]]
+    return min(found, key=lambda i: abs(total_bytes[i] - 40 * 2**30), default=allowed[0])
 
 
 class Gpu:
@@ -48,10 +62,13 @@ class Gpu:
             raise UserError(f"The NVIDIA driver does not answer ({exc})") from exc
         if count == 0:
             raise UserError("No NVIDIA GPU found. Check with: nvidia-smi")
-        names = [self._text(nv.nvmlDeviceGetName(nv.nvmlDeviceGetHandleByIndex(i))) for i in range(count)]
         self.count = count
-        sizes = [nv.nvmlDeviceGetMemoryInfo(nv.nvmlDeviceGetHandleByIndex(i)).total for i in range(count)]
-        self.index = choose_gpu(names, sizes)
+        handles = [nv.nvmlDeviceGetHandleByIndex(i) for i in range(count)]
+        names = [self._text(nv.nvmlDeviceGetName(h)) for h in handles]
+        sizes = [nv.nvmlDeviceGetMemoryInfo(h).total for h in handles]
+        uuids = [self._text(nv.nvmlDeviceGetUUID(h)) for h in handles]
+        allowed = visible_gpus(os.environ.get("CUDA_VISIBLE_DEVICES"), uuids)
+        self.index = choose_gpu(names, sizes, allowed)
         self.name = names[self.index]
         self.handle = nv.nvmlDeviceGetHandleByIndex(self.index)
 

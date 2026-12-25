@@ -229,6 +229,22 @@ def test_resume_without_a_name_finds_the_unfinished_run(tmp_path, monkeypatch):
         campaign._run_to_resume(True)
 
 
+def test_time_left_after_a_resume_ignores_the_finished_cells(tmp_path, monkeypatch, capsys):
+    plan = config.build_plan(["memory"])
+    env = {"numa": {"node": None}, "events": []}
+    run = campaign.Campaign(tmp_path, plan, None, False, env)
+    run.total, run.estimated_total = len(plan.cells), campaign._estimate(plan)
+    first, second = plan.loads[:2]
+    monkeypatch.setattr(run, "pending", lambda load: [])
+    run.estimated_done += campaign.capacity.estimate_load_s(first)
+    run.run_load(first, tmp_path)  # everything in it was finished before
+    assert run.estimated_done == run.estimated_before > 300
+    run.progress(second, second.shapes[0], "")
+    left = campaign._clock(run.estimated_total - run.estimated_done)
+    assert f"about {left} left" in capsys.readouterr().out  # not scaled down to almost nothing
+    assert campaign._corrected(1000, 400, 800) == 2000
+
+
 def test_nothing_survives_a_killed_campaign(bench):
     process, _, children = start_and_wait_for_cells(bench, 1)
     process.kill()
